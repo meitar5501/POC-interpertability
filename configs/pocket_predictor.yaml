@@ -1,0 +1,18 @@
+encoder_config: training.yaml
+seed: 17
+contact_angstrom: 5.0
+identity: 0.70
+alignment_coverage: 0.80
+epochs: 100
+patience: 10
+batch_size: 8
+learning_rate: 0.001
+architectures: [linear, mlp, cnn]
+references:
+  - {pdb: 1M0K, family: bacteriorhodopsin}
+  - {pdb: 7B03, family: proteorhodopsin}
+  - {pdb: 6RF0, family: sodium_pump}
+  - {pdb: 6EID, family: channelrhodopsin}
+  - {pdb: 6GUX, family: archaerhodopsin}
+  - {pdb: 6NWD, family: gloeobacter_rhodopsin}
+  - {pdb: 3DDL, family: xanthorhodopsin}

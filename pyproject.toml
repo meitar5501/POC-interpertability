@@ -14,6 +14,10 @@ science = ["pyarrow>=14", "torch>=2", "transformers>=4.38,<5", "biopython>=1.81"
 
 [project.scripts]
 rhomax2 = "rhomax2.cli:main"
+rhomax-pocket = "rhomax2.pocket.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"rhomax2.pocket" = ["explorer.html"]

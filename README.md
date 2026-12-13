@@ -76,3 +76,41 @@ Prediction reports include mean, median, family mean with global fallback, chemi
 Use `cycle` with `--mutate` and `--second` to report an explicit WT/A/B/AB energy cycle. Use `design-experiments` with one or more `--checkpoint` values and a curated candidates CSV containing `sequence`, `mutation`, and optional `second_mutation`, `role`, and `comparison_set`. Results distinguish wavelength contrasts from energy epistasis and report between-model disagreement when multiple checkpoints are supplied. The caller supplies biological candidate selection and comparable model validation.
 
 See [implementation status](reports/implementation_status.md) for the verified scope and inputs needed to complete the real-data research gates.
+
+## Retinal pocket prediction
+
+The pocket predictor scores positions in a protein sequence relative to retinal. It uses a frozen ESM-2 encoder and a small trainable head. Input positions and reported indices are **1-based** in the supplied sequence. It works independently of the spectral model.
+
+Run the commands with the Python interpreter from the installed science environment. The first command downloads and caches the seven experimental PDB references in `configs/pocket_predictor.yaml`. Use `--offline` with already cached structures or with local mmCIF paths in the configuration.
+
+```sh
+python -m rhomax2.pocket.cli prepare
+python -m rhomax2.pocket.cli train --device cuda
+python -m rhomax2.pocket.cli evaluate --device cuda --output outputs/pocket/test.json
+python -m rhomax2.pocket.cli predict --input sequences.fasta --device cuda --output outputs/pocket/predictions.json
+python -m rhomax2.pocket.cli ui --device cuda
+```
+
+Use `--device cpu` on machines without CUDA. `predict` also accepts a CSV with a `sequence` column and an optional `id` column, or a single `--sequence`. Optional `--mc-samples 20` reports the spread across dropout draws for the MLP or CNN. This spread does not provide a calibrated confidence interval. The UI runs on loopback, accepts sequence text, FASTA, or CSV, and exports scores for all positions.
+
+`prepare` also supports a custom reference list with `pdb`, `family`, and optional `file`, `chain`, or `ligand_chain` fields. Chain identifiers are mmCIF label asym IDs. Separate RET components are assigned by the geometry of the retinal C15–Lys NZ bond. Covalent LYR components use the PDB Chemical Component Dictionary atom naming. The target is minimum distance to the retinal carbon skeleton in the first deposited model. The 5 Å default defines positive contacts. Missing or incomplete side chains are masked and alternate conformations are resolved by occupancy. Exact duplicate sequences are reduced to the chain with the most complete labels. Different retinal states can have different contact patterns.
+
+The train command compares a linear classifier, an MLP, and a residual CNN. The MLP and CNN also learn distance ranges and three regional scores. Frozen embeddings are cached by sequence and encoder configuration. Validation controls stopping, model selection, pocket probability calibration, and the reporting threshold. `evaluate` reports protein-level averages, an alignment baseline, contact scores with the linking Lys removed, reliability bins, and auxiliary head metrics. Entire homolog groups stay in the same split.
+
+```sh
+python -m rhomax2.pocket.cli benchmark --device cuda
+python -m rhomax2.pocket.cli train --layer 16 --output outputs/pocket-layer16 --device cuda
+```
+
+`benchmark` leaves each curated family out of its own fold and saves all held-out metrics in `outputs/pocket-benchmark/metrics.json`. A single named family can be held out with `train --hold-out-family FAMILY`. Compare intermediate layers in isolated output folders with the same seed and reference list. The seven original structures are a pilot panel. Use more independent labeled structures to estimate performance and calibrate for deployment.
+
+For spectral integration, prepare a READY package from your **measured** CSV using the existing preprocessing command, then run:
+
+```sh
+python -m rhomax2.pocket.cli spectral --ready data/training_ready/v1 --device cuda
+python -m rhomax2.pocket.cli ui --spectral-model outputs/pocket/spectral.json --device cuda
+```
+
+The spectral command compares global sequence chemistry to global plus probability-weighted pocket chemistry. It uses the same READY splits for both, and excludes held-out spectral groups similar to any pocket training or validation sequence from the comparison. It reports absolute errors and paired mutation errors when verified pairs are available. The optional spectral model is tied to the pocket checkpoint used to fit it. In the UI, an input such as `Q105L` reports the model's ordered energy decomposition into chemistry at fixed pocket weights and changed weights after the chemistry change. Changes in predicted weights describe the model's inference about pocket membership.
+
+See [the experimental-structure pilot](reports/retinal-pocket-pilot.md) for the initial results and their limits.

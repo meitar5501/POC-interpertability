@@ -3,6 +3,7 @@ __pycache__/
 .venv/
 .rhomax/
 data/processed/
+data/pocket/
 data/structures/
 data/teacher_features/
 data/training_ready/

@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Retinal Pocket Explorer</title>
+<style>
+:root { color-scheme: dark; --bg:#111719; --surface:#1b2425; --border:#354741; --text:#eef3e9; --muted:#b3c4b7; --accent:#cbf790; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 system-ui,sans-serif; }
+main { width:min(960px,calc(100% - 32px)); margin:56px auto; }
+h1 { font-size:clamp(2.2rem,5vw,3.7rem); line-height:1.08; margin:0 0 .55rem; letter-spacing:-.04em; }
+h2 { margin:0 0 1rem; font-size:1.3rem; }
+p, small { color:var(--muted); }
+section, form { margin:24px 0; padding:clamp(16px,3vw,26px); border:1px solid var(--border); border-radius:16px; background:var(--surface); }
+label { display:block; margin-bottom:.5rem; font-weight:600; }
+textarea, select, input { color:var(--text); background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:.75rem; font:inherit; }
+textarea { width:100%; resize:vertical; min-height:135px; font-family:ui-monospace,monospace; }
+button { background:var(--accent); border:0; color:#17231b; border-radius:8px; padding:.72rem 1.05rem; font:inherit; font-weight:700; cursor:pointer; }
+button:disabled { opacity:.52; cursor:wait; }
+.secondary { background:transparent; color:var(--accent); border:1px solid var(--border); }
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.row { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-top:1rem; }
+[hidden] { display:none !important; }
+#strip { display:grid; grid-template-columns:repeat(auto-fill,minmax(29px,1fr)); gap:3px; margin:1rem 0; }
+.res { font:600 .83rem/1 ui-monospace,monospace; padding:.52rem .2rem; border:1px solid transparent; border-radius:4px; color:white; cursor:default; }
+.res.hit { border-color:#d5ffa7; }
+#status { min-height:1.5rem; }
+#positions { overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums; }
+td, th { text-align:left; padding:.5rem; border-bottom:1px solid var(--border); }
+</style>
+</head>
+<body>
+<main>
+<h1>Retinal Pocket Explorer</h1>
+<p>Predict which residues are close to retinal from a protein sequence.</p>
+<form id="form">
+<label for="sequence">Protein sequence or FASTA</label>
+<textarea id="sequence" spellcheck="false" required></textarea>
+<div class="row"><label for="file">Load FASTA or CSV</label><input id="file" type="file" accept=".fasta,.fa,.faa,.txt,.csv"></div>
+<div class="row" id="mutation-row" hidden><label for="mutation">Optional substitution</label><input id="mutation" placeholder="Q105L"></div>
+<div class="row"><button id="submit">Predict pocket</button></div>
+</form>
+<p id="status" role="status" aria-live="polite"></p>
+<section id="results" hidden>
+<h2>Predicted pocket</h2>
+<div class="row"><label for="query">Sequence</label><select id="query"></select><button class="secondary" id="download">Download CSV</button></div>
+<p id="positions"></p>
+<div id="strip" aria-label="Residues colored by pocket probability"></div>
+<small>Brighter residues have higher scores. Outlined residues pass the model threshold. Hover or focus on a residue for its position and score.</small>
+</section>
+<section id="spectrum" hidden>
+<h2>Predicted spectral change</h2>
+<table><tbody id="changes"></tbody></table>
+<p>These values describe how the model responds to the substitution.</p>
+</section>
+</main>
+<script>
+const byId = id => document.getElementById(id)
+let rows = []
+let inputFormat = 'fasta'
+fetch('/settings').then(r => r.json()).then(config => { byId('mutation-row').hidden = !config.spectrum })
+byId('file').addEventListener('change', async event => {
+  const file = event.target.files[0]
+  if (file) {
+    byId('sequence').value = await file.text()
+    inputFormat = file.name.toLowerCase().endsWith('.csv') ? 'csv' : 'fasta'
+  }
+})
+byId('sequence').addEventListener('input', () => {
+  inputFormat = /^\s*(?:id,)?sequence(?:,|\r?\n)/i.test(byId('sequence').value) ? 'csv' : 'fasta'
+})
+function show() {
+  const row = rows[Number(byId('query').value)]
+  const strip = byId('strip')
+  strip.replaceChildren()
+  byId('positions').textContent = row.indices.length
+    ? 'Positions (1-based) · ' + row.indices.join(', ')
+    : 'No residues passed the selected threshold.'
+  row.probability.forEach((p, i) => {
+    const cell = document.createElement('span')
+    cell.className = 'res' + (p >= row.threshold ? ' hit' : '')
+    cell.textContent = row.sequence[i]
+    cell.title = row.sequence[i] + (i+1) + ' · ' + (100*p).toFixed(1) + '%'
+    cell.setAttribute('aria-label', cell.title)
+    cell.tabIndex = 0
+    cell.style.backgroundColor = 'hsl(138 34% ' + (18 + p*18) + '%)'
+    strip.append(cell)
+  })
+}
+byId('query').addEventListener('change', show)
+byId('form').addEventListener('submit', async event => {
+  event.preventDefault()
+  byId('submit').disabled = true
+  byId('status').textContent = 'Predicting… The first request also loads the encoder.'
+  byId('results').hidden = byId('spectrum').hidden = true
+  try {
+    const response = await fetch('/predict', {method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({input:byId('sequence').value, format:inputFormat, mutation:byId('mutation').value.trim()})})
+    const data = await response.json()
+    if (!response.ok) throw new Error(data.error)
+    rows = data.rows
+    byId('query').replaceChildren(...rows.map((row,i) => new Option(row.id || 'Sequence ' + (i+1), i)))
+    byId('results').hidden = false
+    show()
+    if (data.mutation) {
+      const m = data.mutation
+      const table = byId('changes')
+      table.replaceChildren()
+      for (const [label, value, unit] of [
+        ['Wild type', m.wt.lambda_max_nm, 'nm'], ['Mutant', m.mutant.lambda_max_nm, 'nm'],
+        ['Wavelength change',m.delta_nm,'nm'], ['Chemistry at fixed weights',m.chemistry_at_fixed_weights_eV,'eV'],
+        ['Weight change after chemistry',m.weight_change_after_chemistry_eV,'eV']]) {
+        const row = table.insertRow()
+        row.insertCell().textContent = label
+        row.insertCell().textContent = value.toFixed(4) + ' ' + unit
+      }
+      byId('spectrum').hidden = false
+    }
+    byId('status').textContent = 'Predictions for ' + rows.length + ' sequence(s).'
+  } catch (error) {
+    byId('status').textContent = error.message
+  } finally { byId('submit').disabled = false }
+})
+byId('download').addEventListener('click', () => {
+  const csv = ['id,position,residue,pocket_probability,above_threshold']
+  for (const row of rows) {
+    const label = /^[\s]*[=+\-@]/.test(row.id) ? "'" + row.id : row.id
+    row.probability.forEach((p,i) => csv.push(['"' + label.replaceAll('"','""') + '"',
+      i+1,row.sequence[i],p,p >= row.threshold].join(',')))
+  }
+  const url = URL.createObjectURL(new Blob([csv.join('\n')+'\n'],{type:'text/csv'}))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = 'retinal-pocket.csv'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+})
+</script>
+</body>
+</html>

@@ -35,6 +35,9 @@ class Encoder:
         if self.model.config.model_type != "esm":
             raise ValueError("Expected an ESM checkpoint")
         self.model.requires_grad_(False)
+        self.layer = cfg.get("layer")
+        if self.layer is not None and not 0 <= self.layer <= self.model.config.num_hidden_layers:
+            raise ValueError("ESM layer is outside the model's range")
         self.window = min(int(cfg.get("window", 1022)), self.model.config.max_position_embeddings-2)
         self.overlap = int(cfg.get("overlap", 128))
         if not 0 <= self.overlap < self.window:
@@ -56,7 +59,9 @@ class Encoder:
             if tokens["input_ids"].shape[-1] != len(fragment) + 2:
                 raise ValueError("ESM tokenization failed to map every residue")
             with self.torch.inference_mode():
-                values = self.model(**tokens).last_hidden_state[0, 1:-1].cpu().float().numpy()
+                output = self.model(**tokens, output_hidden_states=self.layer is not None)
+                hidden = output.last_hidden_state if self.layer is None else output.hidden_states[self.layer]
+                values = hidden[0, 1:-1].cpu().float().numpy()
             states[start:start+len(fragment)] += values
             count[start:start+len(fragment)] += 1
             if start+len(fragment) == len(sequence):
