@@ -29,6 +29,9 @@ button:disabled { opacity:.52; cursor:wait; }
 #positions { overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
 table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums; }
 td, th { text-align:left; padding:.5rem; border-bottom:1px solid var(--border); }
+details { margin-top:1rem; }
+summary { cursor:pointer; color:var(--accent); font-weight:600; }
+.table-scroll { overflow:auto; max-height:24rem; margin-top:.75rem; }
 </style>
 </head>
 <body>
@@ -55,12 +58,49 @@ td, th { text-align:left; padding:.5rem; border-bottom:1px solid var(--border); 
 <h2>Predicted spectral change</h2>
 <table><tbody id="changes"></tbody></table>
 <p>These values describe how the model responds to the substitution.</p>
+<details>
+<summary>Contributions by feature</summary>
+<p>Features are ranked by absolute change in energy. Negative values lower the predicted energy. An em dash marks a missing feature filled with its training reference value.</p>
+<div class="table-scroll" tabindex="0">
+<table>
+<thead><tr><th scope="col">Feature</th><th scope="col">Region</th><th scope="col">Wild type</th><th scope="col">Mutant</th><th scope="col">Change (eV)</th></tr></thead>
+<tbody id="feature-changes"></tbody>
+</table>
+</div>
+</details>
 </section>
 </main>
 <script>
 const byId = id => document.getElementById(id)
 let rows = []
 let inputFormat = 'fasta'
+const featureLabels = {
+  hydropathy:'Hydropathy', polar:'Polar residues', aromatic:'Aromatic residues', acidic:'Acidic residues',
+  basic:'Basic residues', volume:'Residue volume', donor_capacity:'Hydrogen-bond donors',
+  acceptor_capacity:'Hydrogen-bond acceptors', titratable:'Titratable residues',
+  glycine:'Glycine', proline:'Proline'
+}
+const regionLabels = {
+  whole:'Whole sequence', center:'Sequence center', pocket:'Whole pocket', ring:'Retinal ring',
+  chain:'Retinal chain', schiff_base_end:'Schiff base end', distance_lt_6:'Below 6 Å',
+  distance_6_to_8:'6 to below 8 Å'
+}
+const aggregateLabels = {max:'maximum score', top3_sum:'top-three score sum'}
+function showFeatures(features) {
+  const table = byId('feature-changes')
+  table.replaceChildren()
+  const featureValue = (value, unit) => value === null ? '—' : value.toFixed(3) + ' ' + unit
+  for (const item of features) {
+    const label = featureLabels[item.name] || item.name
+    const name = aggregateLabels[item.aggregate] ? label + ' · ' + aggregateLabels[item.aggregate] : label
+    const row = table.insertRow()
+    for (const value of [name, regionLabels[item.region] || item.region,
+      featureValue(item.wt_value, item.unit), featureValue(item.mutant_value, item.unit),
+      new Intl.NumberFormat('en', {signDisplay:'exceptZero', maximumSignificantDigits:4}).format(item.delta_eV)]) {
+      row.insertCell().textContent = value
+    }
+  }
+}
 fetch('/settings').then(r => r.json()).then(config => { byId('mutation-row').hidden = !config.spectrum })
 byId('file').addEventListener('change', async event => {
   const file = event.target.files[0]
@@ -120,6 +160,7 @@ byId('form').addEventListener('submit', async event => {
         row.insertCell().textContent = label
         row.insertCell().textContent = value.toFixed(4) + ' ' + unit
       }
+      showFeatures(m.feature_changes)
       byId('spectrum').hidden = false
     }
     byId('status').textContent = 'Predictions for ' + rows.length + ' sequence(s).'

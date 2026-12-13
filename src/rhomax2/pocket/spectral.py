@@ -190,7 +190,14 @@ def select_model(spectral, variant=None):
 
 def spectral_prediction(sequence, pocket, fitted):
     registry, head = fitted["registry"], fitted["head"]
-    return terms(features(sequence, registry, pocket), registry, [], head)
+    values = features(sequence, registry, pocket)
+    result = terms(values, registry, [], head)
+    result["feature_contributions"] = [
+        dict(item, value=float(value) if np.isfinite(value) else None,
+             reference_value=center, contribution_eV=energy)
+        for item, value, center, energy in zip(registry, values, head["center"], result["features_eV"], strict=True)
+    ]
+    return result
 
 
 def explain(sequence, mutation, predictor, fitted, wt_pocket=None):
@@ -201,8 +208,28 @@ def explain(sequence, mutation, predictor, fitted, wt_pocket=None):
     values = [features(s, registry, p) for s, p in ((sequence, wt), (variant, wt), (variant, mut))]
     reference, chemistry, full = [terms(row, registry, [], head) for row in values]
     delta = full["energy_eV"] - reference["energy_eV"]
+    feature_changes = []
+    for i, item in enumerate(registry):
+        before, after_chemistry, after = (state["features_eV"][i] for state in (reference, chemistry, full))
+        wt_value, fixed_weights_value, mutant_value = (row[i] for row in values)
+        feature_changes.append(dict(
+            item,
+            wt_value=float(wt_value) if np.isfinite(wt_value) else None,
+            chemistry_at_fixed_weights_value=float(fixed_weights_value) if np.isfinite(fixed_weights_value) else None,
+            mutant_value=float(mutant_value) if np.isfinite(mutant_value) else None,
+            reference_value=head["center"][i],
+            chemistry_at_fixed_weights_eV=after_chemistry-before,
+            weight_change_after_chemistry_eV=after-after_chemistry,
+            delta_eV=after-before,
+        ))
+    feature_changes.sort(key=lambda item: abs(item["delta_eV"]), reverse=True)
+    group_changes = {
+        group: full["groups_eV"][group] - before
+        for group, before in reference["groups_eV"].items()
+    }
     return dict(wt=reference, mutant=full, delta_eV=delta,
                 delta_nm=full["lambda_max_nm"]-reference["lambda_max_nm"],
                 chemistry_at_fixed_weights_eV=chemistry["energy_eV"]-reference["energy_eV"],
                 weight_change_after_chemistry_eV=full["energy_eV"]-chemistry["energy_eV"],
-                interpretation="Ordered decomposition of model predictions; weights estimate pocket membership.")
+                feature_changes=feature_changes, group_changes_eV=group_changes,
+                interpretation="Ordered decomposition of model predictions using predicted pocket weights.")

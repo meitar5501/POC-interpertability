@@ -7,7 +7,7 @@ try:
     import torch
     from rhomax2.pocket.data import assign_groups, splits
     from rhomax2.pocket.model import PocketHead, scores_report, targets
-    from rhomax2.pocket.spectral import entries, explain, features, independent, select_model
+    from rhomax2.pocket.spectral import entries, explain, features, independent, select_model, spectral_prediction
 except ImportError:
     torch = None
 
@@ -56,6 +56,17 @@ class PocketTests(unittest.TestCase):
                                result["weight_change_after_chemistry_eV"])
         self.assertGreater(abs(result["weight_change_after_chemistry_eV"]), .1)
         self.assertTrue(np.isnan(features("AA", registry, dict(probability=[0, 0], region_probabilities=None))[idx]))
+        named = result["feature_changes"]
+        self.assertEqual(named[0]["concept_id"], "pocket.hydropathy")
+        self.assertAlmostEqual(sum(row["delta_eV"] for row in named), result["delta_eV"])
+        self.assertAlmostEqual(sum(result["group_changes_eV"].values()), result["delta_eV"])
+        self.assertAlmostEqual(sum(row["chemistry_at_fixed_weights_eV"] for row in named),
+                               result["chemistry_at_fixed_weights_eV"])
+        self.assertAlmostEqual(sum(row["weight_change_after_chemistry_eV"] for row in named),
+                               result["weight_change_after_chemistry_eV"])
+        prediction = spectral_prediction("DAML", FakePocket().predict("DAML"), model)
+        self.assertAlmostEqual(sum(row["contribution_eV"] for row in prediction["feature_contributions"])
+                               + prediction["intercept_eV"], prediction["energy_eV"])
 
     def test_distance_shells_and_regional_hotspots(self):
         sequence = "DDQFDEK"
