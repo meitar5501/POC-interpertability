@@ -23,6 +23,20 @@ python -m unittest discover -s tests -v
 
 The smoke test runs in one fit pass using the closed-form ridge solution. It relocates the READY dataset, fits reproducibly, removes the dataset before inference, verifies contribution closure and checks that the claim validator rejects invalid text. The checkpoint is JSON and includes training sequences for its similarity diagnostic. Publish checkpoints only if those sequences may be shared.
 
+## One-time setup on your computer
+
+From the repository folder with Python 3.10+ and internet access, run:
+
+```sh
+python setup_rhomax.py
+```
+
+On Windows, use `py setup_rhomax.py` if your Python launcher is named `py`. The script creates `.venv`, installs PyTorch and the project's scientific dependencies, installs MMseqs2 for grouping, and caches the pinned ESM-2 650M snapshot (about 2.6 GB of weights). A working NVIDIA driver is required for CUDA. Setup tests whether CUDA is usable and selects it if available. Use `--device cpu` to prepare a CPU installation, or `--device cuda` to require CUDA.
+
+Setup prints the preprocessing and training commands with the environment's Python executable. They use generated files under `.rhomax/` and can run offline on the same computer after setup. Keep the model cache and use those generated configuration files. Supply your own CSV. For a preview of the actions without downloads, use `--dry-run`.
+
+The installer prepares the sequence-only training route. AlphaFold/ColabFold, folding weights, local MSAs and experimental data are separate inputs. See the structure-teacher options below if you want to run a folding pilot.
+
 ## Run with research inputs
 
 Install `python -m pip install -e '.[science]'` for Parquet, frozen ESM-2 and mmCIF parsing. The default research config uses the frozen [ESM-2 650M checkpoint](https://huggingface.co/biohub/esm2_t33_650M_UR50D) at a pinned revision. The first run downloads about 2.6 GB of weights into the Transformers cache. For offline runs after caching, set `local_files_only: true` in `configs/training.yaml`. In a Colab or Kaggle session with a CUDA GPU, set `device: cuda` in the same file before training. The lightweight toy encoder is reserved for explicitly synthetic datasets.

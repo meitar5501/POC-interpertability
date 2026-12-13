@@ -1,6 +1,7 @@
 __pycache__/
 *.egg-info/
 .venv/
+.rhomax/
 data/processed/
 data/structures/
 data/teacher_features/

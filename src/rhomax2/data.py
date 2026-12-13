@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import os
 import random
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -123,7 +124,7 @@ class Groups:
         self.parent[high] = low
 
 
-def homology_edges(sequences, method, identity, coverage, limit):
+def homology_edges(sequences, method, identity, coverage, limit, executable="mmseqs"):
     if method == "edit":
         if len(sequences) > limit:
             raise ValueError("Edit grouping exceeds configured size limit; configure MMseqs2")
@@ -141,11 +142,15 @@ def homology_edges(sequences, method, identity, coverage, limit):
         fasta = root / "all.fasta"
         fasta.write_text("".join(f">{key}\n{value}\n" for key, value in sorted(sequences.items())))
         target = root / "matches.tsv"
+        env = None
+        if os.name == "nt" and Path(executable).is_absolute():
+            # The native Windows release bundles its shell utilities alongside the executable.
+            env = dict(os.environ, PATH=str(Path(executable).parent) + os.pathsep + os.environ.get("PATH", ""))
         subprocess.run(
-            ["mmseqs", "easy-search", str(fasta), str(fasta), str(target), str(root / "tmp"),
+            [executable, "easy-search", str(fasta), str(fasta), str(target), str(root / "tmp"),
              "--min-seq-id", str(identity), "-c", str(coverage), "--cov-mode", "0",
              "--max-seqs", str(len(sequences)), "-s", "7.5", "--format-output", "query,target"],
-            check=True,
+            check=True, env=env,
         )
         for line in target.read_text().splitlines():
             left, right = line.split("\t")
@@ -162,7 +167,9 @@ def split_dataset(rows, options):
     if not (0 < identity <= 1 and 0 < coverage <= 1):
         raise ValueError("Homology identity and coverage must be in (0, 1]")
     edge_count = 0
-    for left, right in homology_edges(sequences, method, identity, coverage, options.get("edit_limit", 500)):
+    matches = homology_edges(sequences, method, identity, coverage, options.get("edit_limit", 500),
+                             options.get("executable", "mmseqs"))
+    for left, right in matches:
         grouping.join(left, right)
         edge_count += left != right
     parent_ids = {key: r["protein_id"] for r in rows for key in
