@@ -98,6 +98,22 @@ class PocketTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Available variants"):
             select_model(original, "global_pocket_distance")
 
+    def test_sequence_chemistry_proxies(self):
+        registry = entries(["pocket", "schiff_base_end"],
+                           proxy_groups=("hydrogen_hydration", "charge_protonation"))
+        ids = [item["concept_id"] for item in registry]
+        pocket = dict(probability=[1, 1, 0], region_probabilities=[[0, 0, 0], [0, 0, 0], [0, 0, 1]])
+        values = dict(zip(ids, features("DKH", registry, pocket)))
+        self.assertAlmostEqual(values["pocket.donor_acceptor_pair_propensity"], .5)
+        self.assertAlmostEqual(values["pocket.acid_base_pair_propensity"], .5)
+        self.assertAlmostEqual(values["pocket.water_compatible_pair_propensity"], 1.)
+        self.assertTrue(np.isnan(values["schiff_base_end.donor_acceptor_pair_propensity"]))
+        self.assertAlmostEqual(values["schiff_base_end.reference_charge_ph7"], 1/11)
+        self.assertAlmostEqual(values["schiff_base_end.reference_charge_swing_ph6_to_8"], .5 - 1/101)
+        masked = dict(pocket, probability=[.2, .2, 0])
+        missing = dict(zip(ids, features("DKH", registry, masked)))
+        self.assertTrue(np.isnan(missing["pocket.reference_charge_ph7"]))
+
 
 if __name__ == "__main__":
     unittest.main()

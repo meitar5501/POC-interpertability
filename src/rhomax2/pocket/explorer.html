@@ -78,7 +78,12 @@ const featureLabels = {
   hydropathy:'Hydropathy', polar:'Polar residues', aromatic:'Aromatic residues', acidic:'Acidic residues',
   basic:'Basic residues', volume:'Residue volume', donor_capacity:'Hydrogen-bond donors',
   acceptor_capacity:'Hydrogen-bond acceptors', titratable:'Titratable residues',
-  glycine:'Glycine', proline:'Proline'
+  glycine:'Glycine', proline:'Proline',
+  donor_acceptor_pair_propensity:'Donor–acceptor co-presence',
+  water_compatible_pair_propensity:'Hydration propensity',
+  acid_base_pair_propensity:'Acidic–basic co-presence',
+  reference_charge_ph7:'Reference charge at pH 7',
+  reference_charge_swing_ph6_to_8:'Reference charge change across pH 6–8'
 }
 const regionLabels = {
   whole:'Whole sequence', center:'Sequence center', pocket:'Whole pocket', ring:'Retinal ring',
@@ -94,6 +99,7 @@ function showFeatures(features) {
     const label = featureLabels[item.name] || item.name
     const name = aggregateLabels[item.aggregate] ? label + ' · ' + aggregateLabels[item.aggregate] : label
     const row = table.insertRow()
+    if (item.definition) row.title = item.definition
     for (const value of [name, regionLabels[item.region] || item.region,
       featureValue(item.wt_value, item.unit), featureValue(item.mutant_value, item.unit),
       new Intl.NumberFormat('en', {signDisplay:'exceptZero', maximumSignificantDigits:4}).format(item.delta_eV)]) {

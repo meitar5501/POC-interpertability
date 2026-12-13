@@ -111,7 +111,7 @@ python -m rhomax2.pocket.cli spectral --ready data/training_ready/v1 --device cu
 python -m rhomax2.pocket.cli ui --spectral-model outputs/pocket/spectral.json --device cuda
 ```
 
-The spectral command fits five variants on shared READY splits. Every comparison uses the same held-out measurements. It excludes held-out spectral groups similar to any pocket training or validation sequence and reports absolute errors and paired mutation errors when verified pairs are available.
+The spectral command fits variants on shared READY splits. Every comparison uses the same held-out measurements. It excludes held-out spectral groups similar to any pocket training or validation sequence and reports absolute errors and paired mutation errors when verified pairs are available.
 
 | Variant | Added features |
 | --- | --- |
@@ -120,10 +120,15 @@ The spectral command fits five variants on shared READY splits. Every comparison
 | `global_pocket_distance` | Pocket features and separate weighted chemistry for predicted distances below 6 Å and from 6 to below 8 Å |
 | `global_pocket_hotspots` | Pocket features and the maximum and top-three sum of proximity scores for acidic, polar, and aromatic residues in each available region |
 | `global_pocket_distance_hotspots` | Both extensions |
+| `pocket_plus_hydrogen_hydration` | Available pocket, distance, and hotspot features plus donor–acceptor and hydration propensities |
+| `pocket_plus_charge_protonation` | Available pocket, distance, and hotspot features plus acidic–basic co-presence and reference protonation features |
+| `pocket_plus_sequence_chemistry` | Both sequence chemistry additions |
 
 Each distance shell summarizes hydropathy, polarity, acidic and basic residue fractions, and volume, using the summed distance-bin probabilities as weights. A shell with less than one expected residue is treated as missing and receives the training-group mean at prediction time. The report includes shell coverage. A linear pocket checkpoint has no distance output, so the two distance variants are listed as unavailable.
 
-The combined variant is the default in new artifacts that support it. This choice is independent of the reported test errors. Run `predict`, `explain`, or `ui` with `--spectral-model` to use the artifact, and optionally pass `--spectral-variant` to use another fitted variant. Existing spectral artifacts retain their original default. With a spectral artifact loaded, the UI displays the predicted absorption maximum from the same sequence input. No additional encoder pass is needed for the spectral features. An optional substitution such as `Q105L` reports the ordered energy decomposition into chemistry at fixed pocket weights and changed weights after the chemistry change.
+The sequence chemistry features use the predicted whole-pocket and regional weights already available at inference. Pair scores measure weighted co-presence of two distinct residues within a predicted region. They do not assign a residue–residue distance or represent observed hydrogen bonds, waters, or salt bridges. The reference side-chain charges use independent aqueous pKa values. Reference pH 7 and the change from pH 6 to 8 are fixed descriptors that do not take the sample's pH as input or estimate pocket-specific pKa or Schiff-base protonation. Unavailable regional estimates are masked and coverage is included in the comparison report.
+
+`pocket_plus_sequence_chemistry` is the default in newly fitted artifacts. This choice is independent of the reported test errors. Run `predict`, `explain`, or `ui` with `--spectral-model` to use the artifact, and optionally pass `--spectral-variant` to use another fitted variant. Existing spectral artifacts retain their original default. With a spectral artifact loaded, the UI displays the predicted absorption maximum from the same sequence input. No additional encoder pass is needed for the spectral features. An optional substitution such as `Q105L` reports the ordered energy decomposition into chemistry at fixed pocket weights and changed weights after the chemistry change.
 
 For a substitution, expand **Contributions by feature** to see the most influential features first, with their region, wild-type and mutant values, and signed energy contribution in eV. The `explain` JSON also includes totals by group and the two ordered components for each feature. Missing feature values appear as null in JSON and as an em dash in the UI. The fitted head uses its training reference value for these terms. A single-sequence spectral prediction includes named feature contributions relative to that fitted reference.
 
