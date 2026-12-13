@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rhomax2"
+version = "0.1.0"
+description = "Sequence-only spectral prediction and model attribution research"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24", "PyYAML>=6"]
+
+[project.optional-dependencies]
+science = ["pyarrow>=14", "torch>=2", "transformers>=4.38,<5", "biopython>=1.81"]
+
+[project.scripts]
+rhomax2 = "rhomax2.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

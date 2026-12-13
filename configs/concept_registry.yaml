@@ -1,0 +1,5 @@
+schema_version: "1"
+registry_source: rhomax2.concepts.registry
+teacher_source: rhomax2.teachers.geometry
+regions: [whole, center]
+center_definition: Central sequence half, with no structural or anchor interpretation.

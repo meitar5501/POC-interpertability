@@ -1,0 +1,12 @@
+table_format: parquet
+synthetic: false
+aliases: {}
+grouping:
+  method: edit
+  identity: 0.7
+  seed: 17
+  validation: 0.2
+  test: 0.2
+structures:
+  backend: none
+  transductive: false

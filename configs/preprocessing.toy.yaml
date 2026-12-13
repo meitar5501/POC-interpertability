@@ -1,0 +1,9 @@
+table_format: jsonl
+synthetic: true
+grouping:
+  method: edit
+  identity: 0.7
+  seed: 17
+structures:
+  backend: mock
+  required: true

@@ -1,0 +1,3 @@
+groups: [surface_chemistry, size, polar_chemistry, charge_class, backbone_context, packing]
+interactions: []
+latent_branch: disabled

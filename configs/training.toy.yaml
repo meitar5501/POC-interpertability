@@ -1,0 +1,7 @@
+encoder: toy
+seed: 17
+ridge: 0.1
+student_ridge: 1.0
+pair_weight: 1.0
+ensemble: 4
+alpha: 0.2

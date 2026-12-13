@@ -1,0 +1,64 @@
+# RhoMax 2
+
+RhoMax 2 is a research implementation for predicting rhodopsin absorption maxima from full amino-acid sequences and accounting for how the model's prediction changes after a substitution. The runnable example uses deliberately synthetic sequences, wavelengths and structures.
+
+## Reproduce the integration run
+
+Use Python 3.10 or newer.
+
+```sh
+python -m pip install -e .
+python scripts/preprocess_all.py \
+  --input data/raw/synthetic.csv \
+  --config configs/preprocessing.toy.yaml \
+  --output data/training_ready/toy
+python scripts/train.py \
+  --data data/training_ready/toy \
+  --config configs/training.toy.yaml \
+  --output outputs/toy.json --reports outputs/toy-reports
+python -m rhomax2.cli explain --checkpoint outputs/toy.json \
+  --sequence AAAAAAAAAAAAAAAAAAAL --mutate L20V --language he
+python -m unittest discover -s tests -v
+```
+
+The smoke test runs in one fit pass using the closed-form ridge solution. It relocates the READY dataset, fits reproducibly, removes the dataset before inference, verifies contribution closure and checks that the claim validator rejects invalid text. The checkpoint is JSON and includes training sequences for its similarity diagnostic. Publish checkpoints only if those sequences may be shared.
+
+## Run with research inputs
+
+Install `python -m pip install -e '.[science]'` for Parquet, frozen ESM-2 and mmCIF parsing. Set the exact model revision in `configs/training.yaml` to a verified immutable commit available in the local Transformers cache. Local-only loading is enabled by default. The tiny encoder is reserved for explicitly synthetic datasets.
+
+The raw CSV must have `sequence` and `lambda_max_nm`. Column aliases are explicit mappings from canonical name to CSV header. Retained optional columns include `measurement_id`, `cluster`, `source_id`, `doi`, `parent_wt_id`, `mutation_list` (semicolon-delimited substitutions), `pH`, `temperature_c`, `chromophore`, `assay_or_state`, and `notes`. A parent refers to an in-table measurement ID or canonical-sequence SHA-256. The sequenced mutant must match every declared substitution against that parent, and pair evaluation requires matching condition and source fields with a supplied assay/state. Replicates remain separate.
+
+```sh
+python scripts/preprocess_all.py --input measurements.csv \
+  --config configs/preprocessing.yaml --output data/training_ready/v1
+python scripts/train.py --data data/training_ready/v1 \
+  --config configs/training.yaml --output outputs/model.json --reports outputs/v1-reports
+```
+
+Preprocessing writes canonical records, split assignments, structure and concept tables, audits and the READY manifest. Runs resume from verified artifacts. Use `--dry-run` to print the stage plan, or the numbered stage scripts to stop after a specific stage. Parquet is the research default and JSONL is the lightweight test format. Group reconciliation merges supplied clusters, verified backgrounds and homology matches by connected components. The small-data fallback uses global edit similarity; use `grouping.method: mmseqs` with the MMseqs2 CLI for larger inputs. Both use explicit cutoffs. A package requires three or more independent groups.
+
+A first audit can run with `structures.backend: none`. To use an offline geometry teacher, choose one of the following:
+
+- `structures.backend: existing` with `directory`, `evidence` (`predicted` or `experimental`) and `version`. Supply PDB or mmCIF files named by canonical sequence SHA-256. The Cα plugin accepts an unambiguous exact chain match and masks absent or unreliable labels.
+- `structures.backend: colabfold` with an installed `colabfold_batch`, available CUDA GPU, `weights_directory`, `msa_directory`, `version`, `resource_policy_confirmed: true`, and `pilot_cap`. Supply one local A3M per sequence SHA-256 and pass `--allow-fold`. The adapter does not deliberately submit sequences to a remote MSA server. Validate local ColabFold version, licensing, resource use and pilot outputs before expanding the run.
+- `structures.backend: mock` only with `synthetic: true`.
+
+Set `structures.required: true` to require labeled geometry before marking a package READY. By default, no structure labels are produced for validation or test proteins. Setting `structures.transductive: true` produces additional holdout labels for diagnostics. Training still uses only training groups.
+
+## Prediction and evaluation
+
+```sh
+python -m rhomax2.cli evaluate --data data/training_ready/v1 --checkpoint outputs/model.json --split test
+python -m rhomax2.cli audit-leakage --data data/training_ready/v1 --checkpoint outputs/model.json --split test
+python -m rhomax2.cli train-concepts --data data/training_ready/v1 --config configs/training.yaml
+python -m rhomax2.cli predict --checkpoint outputs/model.json --sequence YOUR_SEQUENCE
+```
+
+The student predicts per-residue Cα contact summaries where offline labels are available. The spectral model reads explicit sequence-chemistry and cross-fitted concept summaries. A frozen direct-embedding model is reported separately as a baseline. The main head fits energy in eV with an intercept, six possible groups, up to three predeclared concept interactions and a disabled latent branch. The head constrains term weights over the registered domain to keep energy positive. Explanations recompute both full sequences. Wavelength shifts are the difference of the two complete wavelength predictions. Group patching is a model intervention and may put the concept vector outside its training distribution.
+
+Prediction reports include mean, median, family mean with global fallback, chemistry, direct embedding and strict bottleneck models. Absolute metrics use group bootstrap intervals when multiple groups are available. Shift uncertainty separates validation-group residual calibration from ensemble spread. Calibration may be unavailable with too few independent matched validation groups. The OOD field records a nearest-training edit-similarity screen with a declared threshold. It is a heuristic; empirical OOD calibration remains pending.
+
+Use `cycle` with `--mutate` and `--second` to report an explicit WT/A/B/AB energy cycle. Use `design-experiments` with one or more `--checkpoint` values and a curated candidates CSV containing `sequence`, `mutation`, and optional `second_mutation`, `role`, and `comparison_set`. Results distinguish wavelength contrasts from energy epistasis and report between-model disagreement when multiple checkpoints are supplied. The caller supplies biological candidate selection and comparable model validation.
+
+See [implementation status](reports/implementation_status.md) for the verified scope and inputs needed to complete the real-data research gates.

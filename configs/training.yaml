@@ -1,0 +1,14 @@
+encoder: esm2
+checkpoint: facebook/esm2_t6_8M_UR50D
+# Replace with the immutable commit of the audited checkpoint before enabling downloads.
+# revision: <40-character Git commit SHA>
+local_files_only: true
+device: cpu
+seed: 17
+ridge: 0.1
+student_ridge: 1.0
+pair_weight: 1.0
+ensemble: 12
+alpha: 0.1
+direction_threshold_nm: 0.0
+minimum_ood_similarity: 0.3
