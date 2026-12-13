@@ -1,21 +1,29 @@
-"""Compare a chemistry-only spectral head to soft retinal-pocket chemistry."""
+"""Fit spectral heads and compare families of sequence and pocket features."""
 from __future__ import annotations
 
 from functools import lru_cache
 
 import numpy as np
 
-from .data import REGIONS, aligner, similarity
+from .data import BINS, REGIONS, aligner, similarity
 from ..concepts import EXACT, exact_values
 from ..core import checksum, dump, substitute
 from ..data import verified_pairs
-from ..models import fit_head, terms
+from ..models import fit_head, group_weights, terms
 from ..training import dataset, metrics
 
 POCKET_CHEMISTRY = {"hydropathy", "polar", "aromatic", "acidic", "basic",
                     "volume", "donor_capacity", "acceptor_capacity", "titratable"}
+SHELL_CHEMISTRY = ("hydropathy", "polar", "acidic", "basic", "volume")
+HOTSPOT_CHEMISTRY = ("acidic", "polar", "aromatic")
+DISTANCE_SHELLS = {"distance_lt_6": (None, 6.0), "distance_6_to_8": (6.0, 8.0)}
+BASE_POCKET_MODEL = "global_and_pocket"
+DISTANCE_MODEL = "global_pocket_distance"
+HOTSPOT_MODEL = "global_pocket_hotspots"
+COMBINED_MODEL = "global_pocket_distance_hotspots"
 
-def entries(regions):
+
+def entries(regions, *, shells=False, hotspots=False):
     records = []
     for location in ("whole", "center", *regions):
         for name, (group, unit, lower, upper) in EXACT.items():
@@ -24,15 +32,44 @@ def entries(regions):
             records.append(dict(concept_id=f"{location}.{name}", region=location, name=name, unit=unit,
                                 group=group if location in ("whole", "center") else location,
                                 lower=lower, upper=upper))
+    if shells:
+        for region in DISTANCE_SHELLS:
+            for name in SHELL_CHEMISTRY:
+                _, unit, lower, upper = EXACT[name]
+                records.append(dict(concept_id=f"{region}.{name}", region=region, name=name, unit=unit,
+                                    group=region, lower=lower, upper=upper, min_weight=1.0))
+    if hotspots:
+        for region in regions:
+            for name in HOTSPOT_CHEMISTRY:
+                for aggregate, upper in (("max", 1.0), ("top3_sum", 3.0)):
+                    records.append(dict(concept_id=f"{region}.{name}.{aggregate}", region=region, name=name,
+                                        unit="predicted proximity score" if aggregate == "max" else "score sum",
+                                        group=f"{region}_hotspots", lower=0.0, upper=upper,
+                                        aggregate=aggregate))
     return records
+
+
+def distance_weights(pocket):
+    distribution = pocket.get("distance_bins")
+    if distribution is None:
+        return {}
+    boundaries = list(pocket.get("distance_boundaries_angstrom", BINS))
+    probabilities = np.asarray(distribution, dtype=float)
+    return {
+        region: probabilities[:, (0 if lower is None else boundaries.index(lower) + 1):
+                              boundaries.index(upper) + 1].sum(axis=1)
+        for region, (lower, upper) in DISTANCE_SHELLS.items()
+    }
 
 
 def features(sequence, registry, pocket=None):
     chemistry = exact_values(sequence)
-    curve = None if pocket is None else pocket["region_probabilities"]
+    curve = None if pocket is None else pocket.get("region_probabilities")
     weights = {} if pocket is None else {"pocket": np.asarray(pocket["probability"])}
     if curve is not None:
         weights.update({name: values for name, values in zip(REGIONS, np.asarray(curve).T, strict=True)})
+    if pocket is not None and any(item["region"] in DISTANCE_SHELLS for item in registry):
+        weights.update(distance_weights(pocket))
     values = []
     for item in registry:
         field = chemistry[item["name"]]
@@ -43,8 +80,16 @@ def features(sequence, registry, pocket=None):
             quarter = len(field) // 4
             values.append(field[quarter:len(field)-quarter].mean())
         else:
-            mask = weights[region]
-            values.append(np.average(field, weights=mask) if mask.sum() > 1e-10 else np.nan)
+            weight = weights.get(region)
+            if weight is None:
+                values.append(np.nan)
+            elif item.get("aggregate") == "max":
+                values.append(weight[field > 0].max(initial=0.0))
+            elif item.get("aggregate") == "top3_sum":
+                values.append(np.sort(weight[field > 0])[-3:].sum())
+            else:
+                minimum = item.get("min_weight", 1e-10)
+                values.append(np.average(field, weights=weight) if weight.sum() >= minimum else np.nan)
     return np.array(values)
 
 
@@ -72,22 +117,38 @@ def compare(data, predictor, pocket_checkpoint, output, penalty=.2):
     test, excluded = independent([r for r in rows if r["split"] == "test"], predictor.checkpoint["development"])
     pockets = {seq: predictor.predict(seq) for seq in sorted({r["sequence"] for r in train+test})}
     region_names = ["pocket"]
-    if predictor.checkpoint["architecture"] != "linear":
+    has_distance_head = predictor.checkpoint["architecture"] != "linear"
+    if has_distance_head:
         region_names.extend(REGIONS)
+    registries = {"global_chemistry": entries([]), BASE_POCKET_MODEL: entries(region_names),
+                  HOTSPOT_MODEL: entries(region_names, hotspots=True)}
+    if has_distance_head:
+        registries[DISTANCE_MODEL] = entries(region_names, shells=True)
+        registries[COMBINED_MODEL] = entries(region_names, shells=True, hotspots=True)
+    default = COMBINED_MODEL if has_distance_head else HOTSPOT_MODEL
+    full_registry = registries[default]
+    by_concept = {item["concept_id"]: i for i, item in enumerate(full_registry)}
+    full_features = {seq: features(seq, full_registry, pocket) for seq, pocket in pockets.items()}
     models, report = {}, {}
     pairs = list(verified_pairs(test))
     train_energy = np.array([r["energy_eV"] for r in train])
     test_nm = np.array([r["lambda_max_nm"] for r in test])
     test_energy = np.array([r["energy_eV"] for r in test])
-    for name, groups in (("global_chemistry", []), ("global_and_pocket", region_names)):
-        registry = entries(groups)
-        x = np.stack([features(r["sequence"], registry, pockets[r["sequence"]]) for r in train])
-        mean = np.array([col[np.isfinite(col)].mean() if np.isfinite(col).any() else 0 for col in x.T])
+    train_weights = group_weights(train)
+    train_pairs = list(verified_pairs(train))
+    for name, registry in registries.items():
+        columns = [by_concept[item["concept_id"]] for item in registry]
+        x = np.stack([full_features[r["sequence"]][columns] for r in train])
+        observed = np.isfinite(x)
+        weighted = observed * train_weights[:, None]
+        total = weighted.sum(axis=0)
+        mean = np.divide((np.where(observed, x, 0) * weighted).sum(axis=0), total,
+                         out=np.zeros(len(registry)), where=total > 0)
         x = np.where(np.isfinite(x), x, mean)
-        head = fit_head(x, train_energy, train, registry, penalty, list(verified_pairs(train)), 1.0, [])
+        head = fit_head(x, train_energy, train, registry, penalty, train_pairs, 1.0, [])
         models[name] = dict(head=head, registry=registry)
-        prediction = [terms(features(r["sequence"], registry, pockets[r["sequence"]]), registry, [], head)
-                      for r in test]
+        test_features = [full_features[r["sequence"]][columns] for r in test]
+        prediction = [terms(values, registry, [], head) for values in test_features]
         nm = np.array([p["lambda_max_nm"] for p in prediction])
         energy = np.array([p["energy_eV"] for p in prediction])
         report[name] = dict(
@@ -100,17 +161,43 @@ def compare(data, predictor, pocket_checkpoint, output, penalty=.2):
                                     np.array([energy[b]-energy[a] for a, b in pairs]),
                                     [test[b] for _, b in pairs], 17, 200),
         )
+        coverage = {}
+        for group in sorted(DISTANCE_SHELLS.keys() & {item["region"] for item in registry}):
+            idx = next(i for i, item in enumerate(registry) if item["region"] == group)
+            coverage[group] = dict(train=int(observed[:, idx].sum()),
+                                   test=sum(int(np.isfinite(values[idx])) for values in test_features))
+        if coverage:
+            report[name]["distance_shell_coverage"] = coverage
     result = dict(schema=1, pocket_sha256=checksum(pocket_checkpoint), spectra_signature=manifest["signature"],
-                  models=models, comparison=report, test_groups=len({r["group_id"] for r in test}),
+                  default_model=default, models=models, comparison=report,
+                  unavailable_models={} if has_distance_head else {
+                      name: "The linear pocket checkpoint has no distance head."
+                      for name in (DISTANCE_MODEL, COMBINED_MODEL)
+                  },
+                  train_rows=len(train), test_rows=len(test), test_groups=len({r["group_id"] for r in test}),
                   mutation_pairs=len(pairs), excluded_test_groups=excluded)
     dump(output, result)
     return result
 
 
-def explain(sequence, mutation, predictor, fitted):
+def select_model(spectral, variant=None):
+    name = variant or spectral.get("default_model", BASE_POCKET_MODEL)
+    if name not in spectral["models"]:
+        choices = ", ".join(spectral["models"])
+        raise ValueError(f"Spectral variant {name!r} is unavailable. Available variants: {choices}")
+    return name, spectral["models"][name]
+
+
+def spectral_prediction(sequence, pocket, fitted):
+    registry, head = fitted["registry"], fitted["head"]
+    return terms(features(sequence, registry, pocket), registry, [], head)
+
+
+def explain(sequence, mutation, predictor, fitted, wt_pocket=None):
     variant = substitute(sequence, mutation)
     registry, head = fitted["registry"], fitted["head"]
-    wt, mut = predictor.predict(sequence), predictor.predict(variant)
+    wt = predictor.predict(sequence) if wt_pocket is None else wt_pocket
+    mut = predictor.predict(variant)
     values = [features(s, registry, p) for s, p in ((sequence, wt), (variant, wt), (variant, mut))]
     reference, chemistry, full = [terms(row, registry, [], head) for row in values]
     delta = full["energy_eV"] - reference["energy_eV"]

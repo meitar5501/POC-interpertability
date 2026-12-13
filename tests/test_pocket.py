@@ -7,7 +7,7 @@ try:
     import torch
     from rhomax2.pocket.data import assign_groups, splits
     from rhomax2.pocket.model import PocketHead, scores_report, targets
-    from rhomax2.pocket.spectral import entries, explain, features, independent
+    from rhomax2.pocket.spectral import entries, explain, features, independent, select_model
 except ImportError:
     torch = None
 
@@ -56,6 +56,36 @@ class PocketTests(unittest.TestCase):
                                result["weight_change_after_chemistry_eV"])
         self.assertGreater(abs(result["weight_change_after_chemistry_eV"]), .1)
         self.assertTrue(np.isnan(features("AA", registry, dict(probability=[0, 0], region_probabilities=None))[idx]))
+
+    def test_distance_shells_and_regional_hotspots(self):
+        sequence = "DDQFDEK"
+        pocket = dict(
+            probability=[.9, .6, .8, .7, .3, .2, .5],
+            region_probabilities=[[.3, 0, .8], [.1, 0, .4], [0, 0, .7], [.6, 0, .1],
+                                  [0, 0, .2], [0, 0, .1], [0, 0, 0]],
+            distance_bins=[[0, 1, 0, 0, 0], [.5, 0, .5, 0, 0], [.5, 0, 0, 0, .5],
+                           [0, 0, .5, .5, 0], [0, 0, 0, 1, 0], [0, 0, 0, 1, 0], [0, 0, 0, 1, 0]],
+            distance_boundaries_angstrom=[4, 6, 8, 12],
+        )
+        registry = entries(["pocket", "schiff_base_end", "ring"], shells=True, hotspots=True)
+        by_name = {item["concept_id"]: value for item, value in zip(registry, features(sequence, registry, pocket))}
+        self.assertAlmostEqual(by_name["distance_lt_6.acidic"], .75)
+        self.assertAlmostEqual(by_name["distance_6_to_8.acidic"], .5)
+        self.assertAlmostEqual(by_name["pocket.acidic.top3_sum"], 1.8)
+        self.assertAlmostEqual(by_name["schiff_base_end.acidic.max"], .8)
+        self.assertAlmostEqual(by_name["schiff_base_end.acidic.top3_sum"], 1.4)
+        self.assertAlmostEqual(by_name["ring.aromatic.max"], .6)
+        sparse = dict(pocket, distance_bins=[[0, 0, .01, 0, .99]] * len(sequence), region_probabilities=None)
+        values = dict(zip((item["concept_id"] for item in registry), features(sequence, registry, sparse)))
+        self.assertTrue(np.isnan(values["distance_6_to_8.polar"]))
+        self.assertTrue(np.isnan(values["schiff_base_end.acidic.max"]))
+        self.assertEqual(values["pocket.aromatic.max"], .7)
+
+    def test_spectral_model_selection_accepts_old_artifacts(self):
+        original = {"models": {"global_and_pocket": {}}}
+        self.assertEqual(select_model(original)[0], "global_and_pocket")
+        with self.assertRaisesRegex(ValueError, "Available variants"):
+            select_model(original, "global_pocket_distance")
 
 
 if __name__ == "__main__":

@@ -7,7 +7,7 @@ from io import StringIO
 import json
 
 from .cli import csv_records, fasta
-from .spectral import explain
+from .spectral import explain, spectral_prediction
 
 
 def start(predictor, fitted, port):
@@ -44,12 +44,17 @@ def start(predictor, fitted, port):
                 queries = list(csv_records(StringIO(value.lstrip("\ufeff")))) if body.get("format") == "csv" else list(fasta(value))
                 if not 1 <= len(queries) <= 100 or any(len(sequence) > 5000 for _, sequence in queries):
                     raise ValueError("Provide 1–100 sequences, each at most 5,000 residues")
-                result = {"rows": [dict(id=name, **predictor.predict(seq)) for name, seq in queries]}
+                rows = [dict(id=name, **predictor.predict(seq)) for name, seq in queries]
+                result = {"rows": rows}
                 if body.get("mutation"):
                     if fitted is None or len(queries) != 1:
                         raise ValueError("Mutation comparison needs one sequence and a fitted spectral model")
-                    result["mutation"] = explain(queries[0][1], body["mutation"], predictor,
-                                                 fitted["models"]["global_and_pocket"])
+                    result["mutation"] = explain(queries[0][1], body["mutation"], predictor, fitted,
+                                                 wt_pocket=rows[0])
+                    rows[0]["lambda_max_nm"] = result["mutation"]["wt"]["lambda_max_nm"]
+                elif fitted is not None:
+                    for row in rows:
+                        row["lambda_max_nm"] = spectral_prediction(row["sequence"], row, fitted)["lambda_max_nm"]
                 self.respond(json.dumps(result, allow_nan=False).encode(), 200, "application/json")
             except (ValueError, TypeError, KeyError, AttributeError, RuntimeError, OSError) as error:
                 self.respond(json.dumps({"error": str(error)}).encode(), 400, "application/json")

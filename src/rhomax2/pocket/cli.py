@@ -68,8 +68,9 @@ def main(argv=None):
             source.add_argument("--sequence")
         if name == "spectral":
             step.add_argument("--ready", required=True)
-        if name in ("explain", "ui"):
+        if name in ("predict", "explain", "ui"):
             step.add_argument("--spectral-model", required=name == "explain")
+            step.add_argument("--spectral-variant", help="Override the default model in the spectral artifact")
         if name == "explain":
             step.add_argument("--mutation", required=True)
         if name == "predict":
@@ -127,24 +128,38 @@ def dispatch(args):
             path = args.output or "outputs/pocket/spectral.json"
             result = compare(args.ready, predictor, args.checkpoint, path)
             return {key: value for key, value in result.items() if key != "models"}
-        if args.command in {"explain", "ui"}:
-            spectral = load(args.spectral_model) if args.spectral_model else None
-            if spectral and spectral["pocket_sha256"] != checksum(args.checkpoint):
-                raise ValueError("Spectral model requires the matching pocket checkpoint")
-            if args.command == "ui":
-                from .ui import start
+        fitted = variant = None
+        if args.spectral_model:
+            from .spectral import select_model
 
-                start(predictor, spectral, args.port)
-                return None
+            spectral = load(args.spectral_model)
+            if spectral["pocket_sha256"] != checksum(args.checkpoint):
+                raise ValueError("Spectral model requires the matching pocket checkpoint")
+            variant, fitted = select_model(spectral, args.spectral_variant)
+        elif args.spectral_variant:
+            raise ValueError("--spectral-variant requires --spectral-model")
+        if args.command == "ui":
+            from .ui import start
+
+            start(predictor, fitted, args.port)
+            return None
+        if args.command == "explain":
             from .spectral import explain
 
             queries = list(records(args.input) if args.input else fasta(args.sequence))
             if len(queries) != 1:
                 raise ValueError("Provide exactly one sequence for a mutation explanation")
-            output = explain(queries[0][1], args.mutation, predictor, spectral["models"]["global_and_pocket"])
+            output = dict(spectral_variant=variant, **explain(queries[0][1], args.mutation, predictor, fitted))
         else:
+            from .spectral import spectral_prediction
+
             source = records(args.input) if args.input else fasta(args.sequence)
-            output = [dict(id=name, **predictor.predict(sequence, args.mc_samples)) for name, sequence in source]
+            output = []
+            for name, sequence in source:
+                row = dict(id=name, **predictor.predict(sequence, args.mc_samples))
+                if fitted is not None:
+                    row["spectrum"] = dict(variant=variant, **spectral_prediction(sequence, row, fitted))
+                output.append(row)
     if args.output:
         dump(args.output, output)
     return output

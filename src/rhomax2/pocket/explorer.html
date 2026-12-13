@@ -46,6 +46,7 @@ td, th { text-align:left; padding:.5rem; border-bottom:1px solid var(--border); 
 <section id="results" hidden>
 <h2>Predicted pocket</h2>
 <div class="row"><label for="query">Sequence</label><select id="query"></select><button class="secondary" id="download">Download CSV</button></div>
+<p id="wavelength" hidden></p>
 <p id="positions"></p>
 <div id="strip" aria-label="Residues colored by pocket probability"></div>
 <small>Brighter residues have higher scores. Outlined residues pass the model threshold. Hover or focus on a residue for its position and score.</small>
@@ -75,6 +76,9 @@ function show() {
   const row = rows[Number(byId('query').value)]
   const strip = byId('strip')
   strip.replaceChildren()
+  const wavelength = byId('wavelength')
+  wavelength.hidden = row.lambda_max_nm === undefined
+  if (!wavelength.hidden) wavelength.textContent = 'Predicted absorption maximum · ' + row.lambda_max_nm.toFixed(1) + ' nm'
   byId('positions').textContent = row.indices.length
     ? 'Positions (1-based) · ' + row.indices.join(', ')
     : 'No residues passed the selected threshold.'
@@ -124,11 +128,16 @@ byId('form').addEventListener('submit', async event => {
   } finally { byId('submit').disabled = false }
 })
 byId('download').addEventListener('click', () => {
-  const csv = ['id,position,residue,pocket_probability,above_threshold']
+  const hasWavelength = rows.some(row => row.lambda_max_nm !== undefined)
+  const csv = ['id,position,residue,pocket_probability,above_threshold' +
+    (hasWavelength ? ',predicted_lambda_max_nm' : '')]
   for (const row of rows) {
     const label = /^[\s]*[=+\-@]/.test(row.id) ? "'" + row.id : row.id
-    row.probability.forEach((p,i) => csv.push(['"' + label.replaceAll('"','""') + '"',
-      i+1,row.sequence[i],p,p >= row.threshold].join(',')))
+    row.probability.forEach((p,i) => {
+      const fields = ['"' + label.replaceAll('"','""') + '"', i+1,row.sequence[i],p,p >= row.threshold]
+      if (hasWavelength) fields.push(row.lambda_max_nm ?? '')
+      csv.push(fields.join(','))
+    })
   }
   const url = URL.createObjectURL(new Blob([csv.join('\n')+'\n'],{type:'text/csv'}))
   const link = document.createElement('a')

@@ -111,6 +111,18 @@ python -m rhomax2.pocket.cli spectral --ready data/training_ready/v1 --device cu
 python -m rhomax2.pocket.cli ui --spectral-model outputs/pocket/spectral.json --device cuda
 ```
 
-The spectral command compares global sequence chemistry to global plus probability-weighted pocket chemistry. It uses the same READY splits for both, and excludes held-out spectral groups similar to any pocket training or validation sequence from the comparison. It reports absolute errors and paired mutation errors when verified pairs are available. The optional spectral model is tied to the pocket checkpoint used to fit it. In the UI, an input such as `Q105L` reports the model's ordered energy decomposition into chemistry at fixed pocket weights and changed weights after the chemistry change. Changes in predicted weights describe the model's inference about pocket membership.
+The spectral command fits five variants on shared READY splits. Every comparison uses the same held-out measurements. It excludes held-out spectral groups similar to any pocket training or validation sequence and reports absolute errors and paired mutation errors when verified pairs are available.
+
+| Variant | Added features |
+| --- | --- |
+| `global_chemistry` | Baseline whole-sequence and central-region chemistry |
+| `global_and_pocket` | Probability-weighted chemistry for the pocket and the available retinal regions |
+| `global_pocket_distance` | Pocket features and separate weighted chemistry for predicted distances below 6 Å and from 6 to below 8 Å |
+| `global_pocket_hotspots` | Pocket features and the maximum and top-three sum of proximity scores for acidic, polar, and aromatic residues in each available region |
+| `global_pocket_distance_hotspots` | Both extensions |
+
+Each distance shell summarizes hydropathy, polarity, acidic and basic residue fractions, and volume, using the summed distance-bin probabilities as weights. A shell with less than one expected residue is treated as missing and receives the training-group mean at prediction time. The report includes shell coverage. A linear pocket checkpoint has no distance output, so the two distance variants are listed as unavailable.
+
+The combined variant is the default in new artifacts that support it. This choice is independent of the reported test errors. Run `predict`, `explain`, or `ui` with `--spectral-model` to use the artifact, and optionally pass `--spectral-variant` to use another fitted variant. Existing spectral artifacts retain their original default. With a spectral artifact loaded, the UI displays the predicted absorption maximum from the same sequence input. No additional encoder pass is needed for the spectral features. An optional substitution such as `Q105L` reports the ordered energy decomposition into chemistry at fixed pocket weights and changed weights after the chemistry change.
 
 See [the experimental-structure pilot](reports/retinal-pocket-pilot.md) for the initial results and their limits.
