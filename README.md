@@ -25,7 +25,7 @@ The smoke test runs in one fit pass using the closed-form ridge solution. It rel
 
 ## Run with research inputs
 
-Install `python -m pip install -e '.[science]'` for Parquet, frozen ESM-2 and mmCIF parsing. Set the exact model revision in `configs/training.yaml` to a verified immutable commit available in the local Transformers cache. Local-only loading is enabled by default. The tiny encoder is reserved for explicitly synthetic datasets.
+Install `python -m pip install -e '.[science]'` for Parquet, frozen ESM-2 and mmCIF parsing. The default research config uses the frozen [ESM-2 650M checkpoint](https://huggingface.co/biohub/esm2_t33_650M_UR50D) at a pinned revision. The first run downloads about 2.6 GB of weights into the Transformers cache. For offline runs after caching, set `local_files_only: true` in `configs/training.yaml`. In a Colab or Kaggle session with a CUDA GPU, set `device: cuda` in the same file before training. The lightweight toy encoder is reserved for explicitly synthetic datasets.
 
 The raw CSV must have `sequence` and `lambda_max_nm`. Column aliases are explicit mappings from canonical name to CSV header. Retained optional columns include `measurement_id`, `cluster`, `source_id`, `doi`, `parent_wt_id`, `mutation_list` (semicolon-delimited substitutions), `pH`, `temperature_c`, `chromophore`, `assay_or_state`, and `notes`. A parent refers to an in-table measurement ID or canonical-sequence SHA-256. The sequenced mutant must match every declared substitution against that parent, and pair evaluation requires matching condition and source fields with a supplied assay/state. Replicates remain separate.
 

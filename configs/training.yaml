@@ -1,8 +1,7 @@
 encoder: esm2
-checkpoint: facebook/esm2_t6_8M_UR50D
-# Replace with the immutable commit of the audited checkpoint before enabling downloads.
-# revision: <40-character Git commit SHA>
-local_files_only: true
+checkpoint: biohub/esm2_t33_650M_UR50D
+revision: 08e4846e537177426273712802403f7ba8261b6c
+local_files_only: false
 device: cpu
 seed: 17
 ridge: 0.1
