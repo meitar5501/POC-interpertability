@@ -6,6 +6,7 @@ from functools import lru_cache
 import numpy as np
 
 from .chemistry import CHARGE_PROTONATION, HYDROGEN_WATER, reference_charge_values, region_proxies
+from .context import CONTEXT_GROUPS, identity_fields, region_context
 from .data import BINS, REGIONS, aligner, similarity
 from ..concepts import EXACT, exact_values
 from ..core import checksum, dump, substitute
@@ -18,6 +19,8 @@ POCKET_CHEMISTRY = {"hydropathy", "polar", "aromatic", "acidic", "basic",
 SHELL_CHEMISTRY = ("hydropathy", "polar", "acidic", "basic", "volume")
 HOTSPOT_CHEMISTRY = ("acidic", "polar", "aromatic")
 DISTANCE_SHELLS = {"distance_lt_6": (None, 6.0), "distance_6_to_8": (6.0, 8.0)}
+OUTER_SHELL = "distance_8_to_12"
+SHELL_BOUNDS = {**DISTANCE_SHELLS, OUTER_SHELL: (8.0, 12.0)}
 BASE_POCKET_MODEL = "global_and_pocket"
 DISTANCE_MODEL = "global_pocket_distance"
 HOTSPOT_MODEL = "global_pocket_hotspots"
@@ -25,10 +28,17 @@ COMBINED_MODEL = "global_pocket_distance_hotspots"
 HYDROGEN_WATER_MODEL = "pocket_plus_hydrogen_hydration"
 CHARGE_MODEL = "pocket_plus_charge_protonation"
 ALL_PROXIES_MODEL = "pocket_plus_sequence_chemistry"
+OUTER_SHELL_MODEL = "pocket_plus_outer_shell"
+CONTEXT_MODELS = {
+    "pocket_plus_volume_distribution": "packing",
+    "pocket_plus_residue_identity": "identity",
+    "pocket_plus_sequence_neighbors": "sequence_neighbors",
+}
+ALL_CONTEXT_MODEL = "pocket_plus_sequence_context"
 PROXY_GROUPS = {"hydrogen_hydration": HYDROGEN_WATER, "charge_protonation": CHARGE_PROTONATION}
 
 
-def entries(regions, *, shells=False, hotspots=False, proxy_groups=()):
+def entries(regions, *, shells=False, hotspots=False, proxy_groups=(), outer_shell=False, context_groups=()):
     records = []
     for location in ("whole", "center", *regions):
         for name, (group, unit, lower, upper) in EXACT.items():
@@ -37,12 +47,14 @@ def entries(regions, *, shells=False, hotspots=False, proxy_groups=()):
             records.append(dict(concept_id=f"{location}.{name}", region=location, name=name, unit=unit,
                                 group=group if location in ("whole", "center") else location,
                                 lower=lower, upper=upper))
-    if shells:
-        for region in DISTANCE_SHELLS:
-            for name in SHELL_CHEMISTRY:
-                _, unit, lower, upper = EXACT[name]
-                records.append(dict(concept_id=f"{region}.{name}", region=region, name=name, unit=unit,
-                                    group=region, lower=lower, upper=upper, min_weight=1.0))
+    shell_regions = list(DISTANCE_SHELLS) if shells else []
+    if outer_shell:
+        shell_regions.append(OUTER_SHELL)
+    for region in shell_regions:
+        for name in SHELL_CHEMISTRY:
+            _, unit, lower, upper = EXACT[name]
+            records.append(dict(concept_id=f"{region}.{name}", region=region, name=name, unit=unit,
+                                group=region, lower=lower, upper=upper, min_weight=1.0))
     if hotspots:
         for region in regions:
             for name in HOTSPOT_CHEMISTRY:
@@ -59,10 +71,18 @@ def entries(regions, *, shells=False, hotspots=False, proxy_groups=()):
                                     aggregate="chemistry_proxy",
                                     evidence_category="sequence_propensity_in_predicted_region",
                                     definition=definition))
+    for context_group in context_groups:
+        for region in regions:
+            for name, (unit, lower, upper, definition) in CONTEXT_GROUPS[context_group].items():
+                records.append(dict(concept_id=f"{region}.{name}", region=region, name=name, unit=unit,
+                                    group=f"{region}_{context_group}", lower=lower, upper=upper,
+                                    context_group=context_group,
+                                    evidence_category="sequence_context_in_predicted_region",
+                                    definition=definition))
     return records
 
 
-def distance_weights(pocket):
+def distance_weights(pocket, regions=DISTANCE_SHELLS):
     distribution = pocket.get("distance_bins")
     if distribution is None:
         return {}
@@ -71,7 +91,7 @@ def distance_weights(pocket):
     return {
         region: probabilities[:, (0 if lower is None else boundaries.index(lower) + 1):
                               boundaries.index(upper) + 1].sum(axis=1)
-        for region, (lower, upper) in DISTANCE_SHELLS.items()
+        for region, (lower, upper) in SHELL_BOUNDS.items() if region in regions
     }
 
 
@@ -81,19 +101,33 @@ def features(sequence, registry, pocket=None):
     weights = {} if pocket is None else {"pocket": np.asarray(pocket["probability"])}
     if curve is not None:
         weights.update({name: values for name, values in zip(REGIONS, np.asarray(curve).T, strict=True)})
-    if pocket is not None and any(item["region"] in DISTANCE_SHELLS for item in registry):
-        weights.update(distance_weights(pocket))
+    shell_regions = SHELL_BOUNDS.keys() & {item["region"] for item in registry}
+    if pocket is not None and shell_regions:
+        weights.update(distance_weights(pocket, shell_regions))
     proxy_regions = {item["region"] for item in registry if item.get("aggregate") == "chemistry_proxy"}
     proxies = {}
     if proxy_regions:
         reference = reference_charge_values(sequence)
         proxies = {region: region_proxies(chemistry, reference, weights[region])
                    for region in proxy_regions & weights.keys()}
+    requested_context = {}
+    for item in registry:
+        if "context_group" in item:
+            requested_context.setdefault(item["region"], set()).add(item["context_group"])
+    context = {}
+    if requested_context:
+        needs_identity = any("identity" in groups for groups in requested_context.values())
+        identities = identity_fields(sequence) if needs_identity else {}
+        context = {region: region_context(chemistry, identities, weights[region], groups)
+                   for region, groups in requested_context.items() if region in weights}
     values = []
     for item in registry:
         region = item["region"]
         if item.get("aggregate") == "chemistry_proxy":
             values.append(proxies.get(region, {}).get(item["name"], np.nan))
+            continue
+        if "context_group" in item:
+            values.append(context.get(region, {}).get(item["name"], np.nan))
             continue
         field = chemistry[item["name"]]
         if region == "whole":
@@ -154,7 +188,14 @@ def compare(data, predictor, pocket_checkpoint, output, penalty=.2):
     ):
         registries[model_name] = entries(region_names, shells=has_distance_head, hotspots=True,
                                          proxy_groups=proxy_groups)
-    default = ALL_PROXIES_MODEL
+    context_base = dict(shells=has_distance_head, hotspots=True, proxy_groups=tuple(PROXY_GROUPS))
+    if has_distance_head:
+        registries[OUTER_SHELL_MODEL] = entries(region_names, **context_base, outer_shell=True)
+    for model_name, group in CONTEXT_MODELS.items():
+        registries[model_name] = entries(region_names, **context_base, context_groups=(group,))
+    default = ALL_CONTEXT_MODEL
+    registries[default] = entries(region_names, **context_base, outer_shell=has_distance_head,
+                                 context_groups=tuple(CONTEXT_GROUPS))
     full_registry = registries[default]
     by_concept = {item["concept_id"]: i for i, item in enumerate(full_registry)}
     full_features = {seq: features(seq, full_registry, pocket) for seq, pocket in pockets.items()}
@@ -191,26 +232,29 @@ def compare(data, predictor, pocket_checkpoint, output, penalty=.2):
                                     [test[b] for _, b in pairs], 17, 200),
         )
         coverage = {}
-        for group in sorted(DISTANCE_SHELLS.keys() & {item["region"] for item in registry}):
+        for group in sorted(SHELL_BOUNDS.keys() & {item["region"] for item in registry}):
             idx = next(i for i, item in enumerate(registry) if item["region"] == group)
             coverage[group] = dict(train=int(observed[:, idx].sum()),
                                    test=sum(int(np.isfinite(values[idx])) for values in test_features))
         if coverage:
             report[name]["distance_shell_coverage"] = coverage
-        proxy_coverage = {}
+        proxy_coverage, context_coverage = {}, {}
         for idx, item in enumerate(registry):
-            if item.get("aggregate") == "chemistry_proxy":
-                proxy_coverage[item["concept_id"]] = dict(
+            if item.get("aggregate") == "chemistry_proxy" or "context_group" in item:
+                feature_coverage = context_coverage if "context_group" in item else proxy_coverage
+                feature_coverage[item["concept_id"]] = dict(
                     train=int(observed[:, idx].sum()),
                     test=sum(int(np.isfinite(values[idx])) for values in test_features),
                 )
         if proxy_coverage:
             report[name]["sequence_chemistry_coverage"] = proxy_coverage
+        if context_coverage:
+            report[name]["sequence_context_coverage"] = context_coverage
     result = dict(schema=1, pocket_sha256=checksum(pocket_checkpoint), spectra_signature=manifest["signature"],
                   default_model=default, models=models, comparison=report,
                   unavailable_models={} if has_distance_head else {
                       name: "The linear pocket checkpoint has no distance head."
-                      for name in (DISTANCE_MODEL, COMBINED_MODEL)
+                      for name in (DISTANCE_MODEL, COMBINED_MODEL, OUTER_SHELL_MODEL)
                   },
                   train_rows=len(train), test_rows=len(test), test_groups=len({r["group_id"] for r in test}),
                   mutation_pairs=len(pairs), excluded_test_groups=excluded)

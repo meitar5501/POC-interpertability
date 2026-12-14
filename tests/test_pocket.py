@@ -86,6 +86,10 @@ class PocketTests(unittest.TestCase):
         self.assertAlmostEqual(by_name["schiff_base_end.acidic.max"], .8)
         self.assertAlmostEqual(by_name["schiff_base_end.acidic.top3_sum"], 1.4)
         self.assertAlmostEqual(by_name["ring.aromatic.max"], .6)
+        outer = entries(["pocket"], outer_shell=True)
+        outer_values = dict(zip((item["concept_id"] for item in outer), features(sequence, outer, pocket)))
+        self.assertAlmostEqual(outer_values["distance_8_to_12.acidic"], 4/7)
+        self.assertNotIn("distance_8_to_12.acidic", by_name)
         sparse = dict(pocket, distance_bins=[[0, 0, .01, 0, .99]] * len(sequence), region_probabilities=None)
         values = dict(zip((item["concept_id"] for item in registry), features(sequence, registry, sparse)))
         self.assertTrue(np.isnan(values["distance_6_to_8.polar"]))
@@ -113,6 +117,22 @@ class PocketTests(unittest.TestCase):
         masked = dict(pocket, probability=[.2, .2, 0])
         missing = dict(zip(ids, features("DKH", registry, masked)))
         self.assertTrue(np.isnan(missing["pocket.reference_charge_ph7"]))
+
+    def test_sequence_context_preserves_order_and_volume_distribution(self):
+        registry = entries(["pocket"], context_groups=("packing", "identity", "sequence_neighbors"))
+        ids = [item["concept_id"] for item in registry]
+        pocket = dict(probability=[1] * 5)
+        near = dict(zip(ids, features("DAAKA", registry, pocket)))
+        rearranged = dict(zip(ids, features("DKAAA", registry, pocket)))
+        self.assertAlmostEqual(near["pocket.acid_base_sequence_neighbors"], 1/3)
+        self.assertEqual(rearranged["pocket.acid_base_sequence_neighbors"], 0.)
+        self.assertAlmostEqual(near["pocket.volume_spread"], rearranged["pocket.volume_spread"])
+        self.assertAlmostEqual(near["pocket.aspartate_fraction"], .2)
+        self.assertAlmostEqual(near["pocket.top3_weighted_volume"], (169+111+89)/230)
+        self.assertGreater(near["pocket.volume_spread"], 0.)
+        short = dict(zip(ids, features("DK", registry, dict(probability=[1, 1]))))
+        self.assertTrue(np.isnan(short["pocket.acid_base_sequence_neighbors"]))
+        self.assertAlmostEqual(short["pocket.aspartate_fraction"], .5)
 
 
 if __name__ == "__main__":

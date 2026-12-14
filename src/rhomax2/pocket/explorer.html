@@ -83,12 +83,18 @@ const featureLabels = {
   water_compatible_pair_propensity:'Hydration propensity',
   acid_base_pair_propensity:'Acidic–basic co-presence',
   reference_charge_ph7:'Reference charge at pH 7',
-  reference_charge_swing_ph6_to_8:'Reference charge change across pH 6–8'
+  reference_charge_swing_ph6_to_8:'Reference charge change across pH 6–8',
+  volume_spread:'Residue volume spread', top3_weighted_volume:'Three largest weighted volumes',
+  hydroxyl_fraction:'Hydroxyl-bearing residues', aspartate_fraction:'Aspartate',
+  glutamate_fraction:'Glutamate', histidine_fraction:'Histidine',
+  acid_base_sequence_neighbors:'Acidic–basic sequence neighbors',
+  donor_acceptor_sequence_neighbors:'Donor–acceptor sequence neighbors',
+  polar_aromatic_sequence_neighbors:'Polar–aromatic sequence neighbors'
 }
 const regionLabels = {
   whole:'Whole sequence', center:'Sequence center', pocket:'Whole pocket', ring:'Retinal ring',
   chain:'Retinal chain', schiff_base_end:'Schiff base end', distance_lt_6:'Below 6 Å',
-  distance_6_to_8:'6 to below 8 Å'
+  distance_6_to_8:'6 to below 8 Å', distance_8_to_12:'8 to below 12 Å'
 }
 const aggregateLabels = {max:'maximum score', top3_sum:'top-three score sum'}
 function showFeatures(features) {
