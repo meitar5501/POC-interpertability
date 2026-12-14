@@ -60,6 +60,7 @@ summary { cursor:pointer; color:var(--accent); font-weight:600; }
 <p>These values describe how the model responds to the substitution.</p>
 <details>
 <summary>Contributions by feature</summary>
+<p id="attribution-method" hidden></p>
 <p>Features are ranked by absolute change in energy. Negative values lower the predicted energy. An em dash marks a missing feature filled with its training reference value.</p>
 <div class="table-scroll" tabindex="0">
 <table>
@@ -166,11 +167,20 @@ byId('form').addEventListener('submit', async event => {
       table.replaceChildren()
       for (const [label, value, unit] of [
         ['Wild type', m.wt.lambda_max_nm, 'nm'], ['Mutant', m.mutant.lambda_max_nm, 'nm'],
-        ['Wavelength change',m.delta_nm,'nm'], ['Chemistry at fixed weights',m.chemistry_at_fixed_weights_eV,'eV'],
-        ['Weight change after chemistry',m.weight_change_after_chemistry_eV,'eV']]) {
+        ['Wavelength change',m.delta_nm,'nm'], ['Energy change',m.delta_eV,'eV'],
+        ['Chemistry with wild-type pocket weights',m.chemistry_at_fixed_weights_eV,'eV'],
+        ['Pocket weights with wild-type chemistry',m.weight_change_at_wt_chemistry_eV,'eV'],
+        ['Chemistry × pocket weights',m.chemistry_weight_interaction_eV,'eV']]) {
         const row = table.insertRow()
         row.insertCell().textContent = label
         row.insertCell().textContent = value.toFixed(4) + ' ' + unit
+      }
+      const method = byId('attribution-method')
+      method.hidden = m.attribution_method !== 'integrated_gradients'
+      if (!method.hidden) {
+        const residual = Object.values(m.attribution_residuals_eV).reduce((sum, value) => sum + Math.abs(value), 0)
+        method.textContent = 'Integrated Gradients allocates changes along two steps, first chemistry, then pocket weights. The allocation depends on this path.'
+        if (residual > 2e-8) method.textContent += ' Numerical residual across both steps: ' + residual.toExponential(2) + ' eV.'
       }
       showFeatures(m.feature_changes)
       byId('spectrum').hidden = false

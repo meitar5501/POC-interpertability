@@ -68,6 +68,8 @@ def main(argv=None):
             source.add_argument("--sequence")
         if name == "spectral":
             step.add_argument("--ready", required=True)
+            step.add_argument("--epochs", type=int, default=250, help="Maximum epochs for the spectral MLP")
+            step.add_argument("--seed", type=int, default=17, help="Training seed for the spectral MLP")
         if name in ("predict", "explain", "ui"):
             step.add_argument("--spectral-model", required=name == "explain")
             step.add_argument("--spectral-variant", help="Override the default model in the spectral artifact")
@@ -126,7 +128,7 @@ def dispatch(args):
             from .spectral import compare
 
             path = args.output or "outputs/pocket/spectral.json"
-            result = compare(args.ready, predictor, args.checkpoint, path)
+            result = compare(args.ready, predictor, args.checkpoint, path, epochs=args.epochs, seed=args.seed)
             return {key: value for key, value in result.items() if key != "models"}
         fitted = variant = None
         if args.spectral_model:

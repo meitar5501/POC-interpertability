@@ -54,7 +54,8 @@ def start(predictor, fitted, port):
                     rows[0]["lambda_max_nm"] = result["mutation"]["wt"]["lambda_max_nm"]
                 elif fitted is not None:
                     for row in rows:
-                        row["lambda_max_nm"] = spectral_prediction(row["sequence"], row, fitted)["lambda_max_nm"]
+                        prediction = spectral_prediction(row["sequence"], row, fitted, contributions=False)
+                        row["lambda_max_nm"] = prediction["lambda_max_nm"]
                 self.respond(json.dumps(result, allow_nan=False).encode(), 200, "application/json")
             except (ValueError, TypeError, KeyError, AttributeError, RuntimeError, OSError) as error:
                 self.respond(json.dumps({"error": str(error)}).encode(), 400, "application/json")

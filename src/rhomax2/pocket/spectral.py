@@ -9,7 +9,7 @@ from .chemistry import CHARGE_PROTONATION, HYDROGEN_WATER, reference_charge_valu
 from .context import CONTEXT_GROUPS, identity_fields, region_context
 from .data import BINS, REGIONS, aligner, similarity
 from ..concepts import EXACT, exact_values
-from ..core import checksum, dump, substitute
+from ..core import HC, checksum, dump, substitute
 from ..data import verified_pairs
 from ..models import fit_head, group_weights, terms
 from ..training import dataset, metrics
@@ -35,6 +35,7 @@ CONTEXT_MODELS = {
     "pocket_plus_sequence_neighbors": "sequence_neighbors",
 }
 ALL_CONTEXT_MODEL = "pocket_plus_sequence_context"
+MLP_MODEL = "pocket_plus_sequence_context_mlp"
 PROXY_GROUPS = {"hydrogen_hydration": HYDROGEN_WATER, "charge_protonation": CHARGE_PROTONATION}
 
 
@@ -167,11 +168,19 @@ def independent(rows, development):
     return [r for r in rows if r["group_id"] not in excluded], sorted(excluded)
 
 
-def compare(data, predictor, pocket_checkpoint, output, penalty=.2):
+def compare(data, predictor, pocket_checkpoint, output, penalty=.2, *, epochs=250, seed=17):
+    from .neural_spectral import NeuralSpectrum, fit_neural_head
+
+    if epochs < 1:
+        raise ValueError("Spectral epochs must be positive")
     manifest, rows, _ = dataset(data)
     train = [r for r in rows if r["split"] == "train"]
-    test, excluded = independent([r for r in rows if r["split"] == "test"], predictor.checkpoint["development"])
-    pockets = {seq: predictor.predict(seq) for seq in sorted({r["sequence"] for r in train+test})}
+    if not train:
+        raise ValueError("Spectral fitting requires READY training measurements")
+    development = predictor.checkpoint["development"]
+    validation, excluded_validation = independent([r for r in rows if r["split"] == "validation"], development)
+    test, excluded = independent([r for r in rows if r["split"] == "test"], development)
+    pockets = {seq: predictor.predict(seq) for seq in sorted({r["sequence"] for r in train+validation+test})}
     region_names = ["pocket"]
     has_distance_head = predictor.checkpoint["architecture"] != "linear"
     if has_distance_head:
@@ -193,10 +202,8 @@ def compare(data, predictor, pocket_checkpoint, output, penalty=.2):
         registries[OUTER_SHELL_MODEL] = entries(region_names, **context_base, outer_shell=True)
     for model_name, group in CONTEXT_MODELS.items():
         registries[model_name] = entries(region_names, **context_base, context_groups=(group,))
-    default = ALL_CONTEXT_MODEL
-    registries[default] = entries(region_names, **context_base, outer_shell=has_distance_head,
-                                 context_groups=tuple(CONTEXT_GROUPS))
-    full_registry = registries[default]
+    full_registry = registries[ALL_CONTEXT_MODEL] = entries(
+        region_names, **context_base, outer_shell=has_distance_head, context_groups=tuple(CONTEXT_GROUPS))
     by_concept = {item["concept_id"]: i for i, item in enumerate(full_registry)}
     full_features = {seq: features(seq, full_registry, pocket) for seq, pocket in pockets.items()}
     models, report = {}, {}
@@ -206,22 +213,10 @@ def compare(data, predictor, pocket_checkpoint, output, penalty=.2):
     test_energy = np.array([r["energy_eV"] for r in test])
     train_weights = group_weights(train)
     train_pairs = list(verified_pairs(train))
-    for name, registry in registries.items():
-        columns = [by_concept[item["concept_id"]] for item in registry]
-        x = np.stack([full_features[r["sequence"]][columns] for r in train])
-        observed = np.isfinite(x)
-        weighted = observed * train_weights[:, None]
-        total = weighted.sum(axis=0)
-        mean = np.divide((np.where(observed, x, 0) * weighted).sum(axis=0), total,
-                         out=np.zeros(len(registry)), where=total > 0)
-        x = np.where(np.isfinite(x), x, mean)
-        head = fit_head(x, train_energy, train, registry, penalty, train_pairs, 1.0, [])
-        models[name] = dict(head=head, registry=registry)
-        test_features = [full_features[r["sequence"]][columns] for r in test]
-        prediction = [terms(values, registry, [], head) for values in test_features]
-        nm = np.array([p["lambda_max_nm"] for p in prediction])
-        energy = np.array([p["energy_eV"] for p in prediction])
-        report[name] = dict(
+
+    def compare_predictions(energy):
+        nm = HC / energy
+        return dict(
             wavelength=metrics(test_nm, nm, test, 17, 200),
             energy=metrics(test_energy, energy, test, 17, 200),
             mutation_wavelength=metrics(np.array([test_nm[b]-test_nm[a] for a, b in pairs]),
@@ -231,6 +226,24 @@ def compare(data, predictor, pocket_checkpoint, output, penalty=.2):
                                     np.array([energy[b]-energy[a] for a, b in pairs]),
                                     [test[b] for _, b in pairs], 17, 200),
         )
+
+    train_matrix = np.stack([full_features[r["sequence"]] for r in train])
+    test_matrix = np.array([full_features[r["sequence"]] for r in test]).reshape(-1, len(full_registry))
+    val_matrix = np.array([full_features[r["sequence"]] for r in validation]).reshape(-1, len(full_registry))
+    for name, registry in registries.items():
+        columns = [by_concept[item["concept_id"]] for item in registry]
+        x = train_matrix[:, columns]
+        observed = np.isfinite(x)
+        weighted = observed * train_weights[:, None]
+        total = weighted.sum(axis=0)
+        mean = np.divide((np.where(observed, x, 0) * weighted).sum(axis=0), total,
+                         out=np.zeros(len(registry)), where=total > 0)
+        x = np.where(observed, x, mean)
+        head = fit_head(x, train_energy, train, registry, penalty, train_pairs, 1.0, [])
+        models[name] = dict(head=head, registry=registry)
+        test_features = test_matrix[:, columns]
+        energy = np.array([terms(values, registry, [], head)["energy_eV"] for values in test_features])
+        report[name] = compare_predictions(energy)
         coverage = {}
         for group in sorted(SHELL_BOUNDS.keys() & {item["region"] for item in registry}):
             idx = next(i for i, item in enumerate(registry) if item["region"] == group)
@@ -250,14 +263,23 @@ def compare(data, predictor, pocket_checkpoint, output, penalty=.2):
             report[name]["sequence_chemistry_coverage"] = proxy_coverage
         if context_coverage:
             report[name]["sequence_context_coverage"] = context_coverage
+    head = fit_neural_head(train_matrix, train, val_matrix, validation, full_registry, epochs=epochs, seed=seed)
+    models[MLP_MODEL] = dict(head=head, registry=full_registry)
+    report[MLP_MODEL] = compare_predictions(NeuralSpectrum(head).predict(test_matrix))
+    report[MLP_MODEL]["training"] = head["training"]
+    # Feature availability is identical for both models on the full registry.
+    for key, value in report[ALL_CONTEXT_MODEL].items():
+        if key.endswith("_coverage"):
+            report[MLP_MODEL][key] = value
     result = dict(schema=1, pocket_sha256=checksum(pocket_checkpoint), spectra_signature=manifest["signature"],
-                  default_model=default, models=models, comparison=report,
+                  default_model=MLP_MODEL, models=models, comparison=report,
                   unavailable_models={} if has_distance_head else {
                       name: "The linear pocket checkpoint has no distance head."
                       for name in (DISTANCE_MODEL, COMBINED_MODEL, OUTER_SHELL_MODEL)
                   },
                   train_rows=len(train), test_rows=len(test), test_groups=len({r["group_id"] for r in test}),
-                  mutation_pairs=len(pairs), excluded_test_groups=excluded)
+                  mutation_pairs=len(pairs), excluded_test_groups=excluded,
+                  excluded_validation_groups=excluded_validation)
     dump(output, result)
     return result
 
@@ -270,10 +292,21 @@ def select_model(spectral, variant=None):
     return name, spectral["models"][name]
 
 
-def spectral_prediction(sequence, pocket, fitted):
+def spectral_prediction(sequence, pocket, fitted, *, contributions=True):
     registry, head = fitted["registry"], fitted["head"]
     values = features(sequence, registry, pocket)
-    result = terms(values, registry, [], head)
+    if head.get("kind") == "mlp":
+        from .neural_spectral import NeuralSpectrum
+
+        network = NeuralSpectrum(head)
+        if not contributions:
+            energy = float(network.predict(values))
+            return dict(energy_eV=energy, lambda_max_nm=HC / energy)
+        result = network.terms(values, registry)
+    else:
+        result = terms(values, registry, [], head)
+        if not contributions:
+            return result
     result["feature_contributions"] = [
         dict(item, value=float(value) if np.isfinite(value) else None,
              reference_value=center, contribution_eV=energy)
@@ -288,11 +321,34 @@ def explain(sequence, mutation, predictor, fitted, wt_pocket=None):
     wt = predictor.predict(sequence) if wt_pocket is None else wt_pocket
     mut = predictor.predict(variant)
     values = [features(s, registry, p) for s, p in ((sequence, wt), (variant, wt), (variant, mut))]
-    reference, chemistry, full = [terms(row, registry, [], head) for row in values]
+    weights_only = features(sequence, registry, mut)
+    attribution = {}
+    if head.get("kind") == "mlp":
+        from .neural_spectral import NeuralSpectrum
+
+        network = NeuralSpectrum(head)
+        reference, full = [network.terms(row, registry) for row in (values[0], values[2])]
+        chemistry_energy, weights_energy = network.predict(np.stack((values[1], weights_only))).tolist()
+        chemistry_features, chemistry_residual = network.attribute(values[0], values[1])
+        weight_features, weight_residual = network.attribute(values[1], values[2])
+        attribution = dict(attribution_method="integrated_gradients",
+                           attribution_residuals_eV=dict(chemistry_at_fixed_weights=chemistry_residual,
+                                                         weight_change_after_chemistry=weight_residual))
+    else:
+        reference, chemistry, full = [terms(row, registry, [], head) for row in values]
+        chemistry_energy = chemistry["energy_eV"]
+        weights_energy = terms(weights_only, registry, [], head)["energy_eV"]
+        chemistry_features = np.subtract(chemistry["features_eV"], reference["features_eV"])
+        weight_features = np.subtract(full["features_eV"], chemistry["features_eV"])
     delta = full["energy_eV"] - reference["energy_eV"]
+    chemistry_delta = chemistry_energy - reference["energy_eV"]
+    weight_delta = weights_energy - reference["energy_eV"]
     feature_changes = []
+    group_changes = {}
     for i, item in enumerate(registry):
-        before, after_chemistry, after = (state["features_eV"][i] for state in (reference, chemistry, full))
+        chem, weight = float(chemistry_features[i]), float(weight_features[i])
+        group = item["group"]
+        group_changes[group] = group_changes.get(group, 0.) + chem + weight
         wt_value, fixed_weights_value, mutant_value = (row[i] for row in values)
         feature_changes.append(dict(
             item,
@@ -300,18 +356,16 @@ def explain(sequence, mutation, predictor, fitted, wt_pocket=None):
             chemistry_at_fixed_weights_value=float(fixed_weights_value) if np.isfinite(fixed_weights_value) else None,
             mutant_value=float(mutant_value) if np.isfinite(mutant_value) else None,
             reference_value=head["center"][i],
-            chemistry_at_fixed_weights_eV=after_chemistry-before,
-            weight_change_after_chemistry_eV=after-after_chemistry,
-            delta_eV=after-before,
+            chemistry_at_fixed_weights_eV=chem,
+            weight_change_after_chemistry_eV=weight,
+            delta_eV=chem+weight,
         ))
     feature_changes.sort(key=lambda item: abs(item["delta_eV"]), reverse=True)
-    group_changes = {
-        group: full["groups_eV"][group] - before
-        for group, before in reference["groups_eV"].items()
-    }
     return dict(wt=reference, mutant=full, delta_eV=delta,
                 delta_nm=full["lambda_max_nm"]-reference["lambda_max_nm"],
-                chemistry_at_fixed_weights_eV=chemistry["energy_eV"]-reference["energy_eV"],
-                weight_change_after_chemistry_eV=full["energy_eV"]-chemistry["energy_eV"],
-                feature_changes=feature_changes, group_changes_eV=group_changes,
-                interpretation="Ordered decomposition of model predictions using predicted pocket weights.")
+                chemistry_at_fixed_weights_eV=chemistry_delta,
+                weight_change_after_chemistry_eV=full["energy_eV"]-chemistry_energy,
+                weight_change_at_wt_chemistry_eV=weight_delta,
+                chemistry_weight_interaction_eV=delta-chemistry_delta-weight_delta,
+                feature_changes=feature_changes, group_changes_eV=group_changes, **attribution,
+                interpretation="Feature contributions follow the chemistry change, then the pocket-weight change.")

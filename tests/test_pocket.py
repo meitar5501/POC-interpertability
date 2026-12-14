@@ -7,6 +7,7 @@ try:
     import torch
     from rhomax2.pocket.data import assign_groups, splits
     from rhomax2.pocket.model import PocketHead, scores_report, targets
+    from rhomax2.pocket.neural_spectral import NeuralSpectrum, fit_neural_head
     from rhomax2.pocket.spectral import entries, explain, features, independent, select_model, spectral_prediction
 except ImportError:
     torch = None
@@ -95,6 +96,44 @@ class PocketTests(unittest.TestCase):
         self.assertTrue(np.isnan(values["distance_6_to_8.polar"]))
         self.assertTrue(np.isnan(values["schiff_base_end.acidic.max"]))
         self.assertEqual(values["pocket.aromatic.max"], .7)
+
+    def test_neural_integrated_gradients_follow_the_input_path(self):
+        model = NeuralSpectrum(dict(center=[0., 0., 0.], scale=[1., 2., 1.],
+                                    active=[True, True, False], offset=2.,
+                                    layers=[dict(weight=[[1., 3., 10.]], bias=[0.])]))
+        start, end = [0., 0., np.nan], [1., 2., 30.]
+        contributions, residual = model.attribute(start, end)
+        delta = float(model.predict(end) - model.predict(start))
+        np.testing.assert_allclose(contributions, [delta/4, 3*delta/4, 0.], atol=1e-9)
+        self.assertAlmostEqual(residual, 0.)
+        np.testing.assert_array_equal(model.attribute(start, start)[0], np.zeros(3))
+
+    def test_neural_fit_and_mutation_decomposition(self):
+        class FakePocket:
+            def predict(self, sequence):
+                return dict(probability=[.95 if aa == "V" else .02 for aa in sequence])
+
+        predictor = FakePocket()
+        registry = entries(["pocket"])
+        sequences = ["DAML", "VAML", "FQGL", "RRCT", "DVMF"]
+        x = np.stack([features(s, registry, predictor.predict(s)) for s in sequences])
+        rows = [dict(protein_id=str(i), group_id=str(i), verified_parent_protein_id=None, energy_eV=e)
+                for i, e in enumerate([2.4, 2.2, 2.5, 2.6, 2.3])]
+        head = fit_neural_head(x[:4], rows[:4], x[4:], rows[4:], registry, epochs=30, seed=4)
+        self.assertEqual(head["training"]["validation_rows"], 1)
+        fitted = dict(registry=registry, head=head)
+        result = explain("DAML", "D1V", predictor, fitted)
+        self.assertEqual(result["attribution_method"], "integrated_gradients")
+        self.assertNotAlmostEqual(result["delta_eV"], 0.)
+        keys = ("chemistry_at_fixed_weights_eV", "weight_change_at_wt_chemistry_eV",
+                "chemistry_weight_interaction_eV")
+        self.assertAlmostEqual(result["delta_eV"], sum(result[key] for key in keys))
+        for key in ("delta_eV", "chemistry_at_fixed_weights_eV", "weight_change_after_chemistry_eV"):
+            self.assertAlmostEqual(sum(row[key] for row in result["feature_changes"]), result[key])
+        self.assertAlmostEqual(sum(result["group_changes_eV"].values()), result["delta_eV"])
+        prediction = spectral_prediction("DAML", predictor.predict("DAML"), fitted)
+        self.assertAlmostEqual(prediction["energy_eV"], result["wt"]["energy_eV"])
+        self.assertAlmostEqual(prediction["intercept_eV"] + sum(prediction["features_eV"]), prediction["energy_eV"])
 
     def test_spectral_model_selection_accepts_old_artifacts(self):
         original = {"models": {"global_and_pocket": {}}}
