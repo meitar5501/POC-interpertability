@@ -170,11 +170,17 @@ def independent(rows, development):
     return [r for r in rows if r["group_id"] not in excluded], sorted(excluded)
 
 
-def compare(data, predictor, pocket_checkpoint, output, penalty=.2, *, epochs=250, seed=17):
+def compare(data, predictor, pocket_checkpoint, output, penalty=.2, *, epochs=250, seed=17, architecture="both"):
     from .neural_spectral import NeuralSpectrum, fit_neural_head
 
     if epochs < 1:
         raise ValueError("Spectral epochs must be positive")
+    if architecture == "both":
+        neural_models = NEURAL_MODELS
+    elif architecture in NEURAL_MODELS:
+        neural_models = {architecture: NEURAL_MODELS[architecture]}
+    else:
+        raise ValueError(f"Unknown spectral architecture {architecture!r}")
     manifest, rows, _ = dataset(data)
     train = [r for r in rows if r["split"] == "train"]
     if not train:
@@ -266,14 +272,14 @@ def compare(data, predictor, pocket_checkpoint, output, penalty=.2, *, epochs=25
         if context_coverage:
             report[name]["sequence_context_coverage"] = context_coverage
     coverage = {key: value for key, value in report[ALL_CONTEXT_MODEL].items() if key.endswith("_coverage")}
-    for kind, name in NEURAL_MODELS.items():
+    for kind, name in neural_models.items():
         head = fit_neural_head(train_matrix, train, val_matrix, validation, full_registry,
                                epochs=epochs, seed=seed, kind=kind)
         models[name] = dict(head=head, registry=full_registry)
         energy = NeuralSpectrum(head).predict(test_matrix) if len(test_matrix) else np.empty(0)
         report[name] = dict(**compare_predictions(energy), **coverage, training=head["training"])
     result = dict(schema=1, pocket_sha256=checksum(pocket_checkpoint), spectra_signature=manifest["signature"],
-                  default_model=MLP_MODEL, models=models, comparison=report,
+                  default_model=next(iter(neural_models.values())), models=models, comparison=report,
                   unavailable_models={} if has_distance_head else {
                       name: "The linear pocket checkpoint has no distance head."
                       for name in (DISTANCE_MODEL, COMBINED_MODEL, OUTER_SHELL_MODEL)
@@ -287,6 +293,7 @@ def compare(data, predictor, pocket_checkpoint, output, penalty=.2, *, epochs=25
 
 def select_model(spectral, variant=None):
     name = variant or spectral.get("default_model", BASE_POCKET_MODEL)
+    name = NEURAL_MODELS.get(name, name)
     if name not in spectral["models"]:
         choices = ", ".join(spectral["models"])
         raise ValueError(f"Spectral variant {name!r} is unavailable. Available variants: {choices}")

@@ -42,6 +42,7 @@ summary { cursor:pointer; color:var(--accent); font-weight:600; }
 <label for="sequence">Protein sequence or FASTA</label>
 <textarea id="sequence" spellcheck="false" required></textarea>
 <div class="row"><label for="file">Load FASTA or CSV</label><input id="file" type="file" accept=".fasta,.fa,.faa,.txt,.csv"></div>
+<div class="row" id="spectral-model-row" hidden><label for="spectral-model">Spectral model</label><select id="spectral-model"></select></div>
 <div class="row" id="mutation-row" hidden><label for="mutation">Optional substitution</label><input id="mutation" placeholder="Q105L"></div>
 <div class="row"><button id="submit">Predict pocket</button></div>
 </form>
@@ -74,6 +75,7 @@ summary { cursor:pointer; color:var(--accent); font-weight:600; }
 <script>
 const byId = id => document.getElementById(id)
 let rows = []
+let spectralLabel = ''
 let inputFormat = 'fasta'
 const featureLabels = {
   hydropathy:'Hydropathy', polar:'Polar residues', aromatic:'Aromatic residues', acidic:'Acidic residues',
@@ -114,7 +116,14 @@ function showFeatures(features) {
     }
   }
 }
-fetch('/settings').then(r => r.json()).then(config => { byId('mutation-row').hidden = !config.spectrum })
+fetch('/settings').then(r => r.json()).then(config => {
+  if (!config.spectrum) return
+  const chooser = byId('spectral-model')
+  chooser.replaceChildren(...Object.entries(config.spectral_variants).map(([name,label]) => new Option(label, name)))
+  chooser.value = config.default_variant
+  byId('spectral-model-row').hidden = byId('mutation-row').hidden = false
+  byId('submit').textContent = 'Predict'
+}).catch(() => { byId('status').textContent = 'Could not load spectral model choices.' })
 byId('file').addEventListener('change', async event => {
   const file = event.target.files[0]
   if (file) {
@@ -131,7 +140,8 @@ function show() {
   strip.replaceChildren()
   const wavelength = byId('wavelength')
   wavelength.hidden = row.lambda_max_nm === undefined
-  if (!wavelength.hidden) wavelength.textContent = 'Predicted absorption maximum · ' + row.lambda_max_nm.toFixed(1) + ' nm'
+  if (!wavelength.hidden) wavelength.textContent =
+    'Predicted absorption maximum · ' + row.lambda_max_nm.toFixed(1) + ' nm · ' + spectralLabel
   byId('positions').textContent = row.indices.length
     ? 'Positions (1-based) · ' + row.indices.join(', ')
     : 'No residues passed the selected threshold.'
@@ -149,15 +159,18 @@ function show() {
 byId('query').addEventListener('change', show)
 byId('form').addEventListener('submit', async event => {
   event.preventDefault()
-  byId('submit').disabled = true
+  const chooser = byId('spectral-model')
+  byId('submit').disabled = chooser.disabled = true
   byId('status').textContent = 'Predicting… The first request also loads the encoder.'
   byId('results').hidden = byId('spectrum').hidden = true
   try {
     const response = await fetch('/predict', {method:'POST', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({input:byId('sequence').value, format:inputFormat, mutation:byId('mutation').value.trim()})})
+      body:JSON.stringify({input:byId('sequence').value, format:inputFormat,
+        mutation:byId('mutation').value.trim(), spectral_variant:chooser.value || undefined})})
     const data = await response.json()
     if (!response.ok) throw new Error(data.error)
     rows = data.rows
+    spectralLabel = data.spectral_label || ''
     byId('query').replaceChildren(...rows.map((row,i) => new Option(row.id || 'Sequence ' + (i+1), i)))
     byId('results').hidden = false
     show()
@@ -188,7 +201,7 @@ byId('form').addEventListener('submit', async event => {
     byId('status').textContent = 'Predictions for ' + rows.length + ' sequence(s).'
   } catch (error) {
     byId('status').textContent = error.message
-  } finally { byId('submit').disabled = false }
+  } finally { byId('submit').disabled = chooser.disabled = false }
 })
 byId('download').addEventListener('click', () => {
   const hasWavelength = rows.some(row => row.lambda_max_nm !== undefined)

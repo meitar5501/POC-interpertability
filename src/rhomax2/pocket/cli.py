@@ -68,11 +68,13 @@ def main(argv=None):
             source.add_argument("--sequence")
         if name == "spectral":
             step.add_argument("--ready", required=True)
+            step.add_argument("--architecture", choices=("mlp", "attention", "both"), default="both",
+                              help="Which spectral networks to train (default: both)")
             step.add_argument("--epochs", type=int, default=250, help="Maximum epochs per neural spectral head")
             step.add_argument("--seed", type=int, default=17, help="Training seed for the neural spectral heads")
         if name in ("predict", "explain", "ui"):
             step.add_argument("--spectral-model", required=name == "explain")
-            step.add_argument("--spectral-variant", help="Override the default model in the spectral artifact")
+            step.add_argument("--spectral-variant", help="Choose mlp, attention, or a variant name from the artifact")
         if name == "explain":
             step.add_argument("--mutation", required=True)
         if name == "predict":
@@ -128,9 +130,10 @@ def dispatch(args):
             from .spectral import compare
 
             path = args.output or "outputs/pocket/spectral.json"
-            result = compare(args.ready, predictor, args.checkpoint, path, epochs=args.epochs, seed=args.seed)
+            result = compare(args.ready, predictor, args.checkpoint, path, epochs=args.epochs, seed=args.seed,
+                             architecture=args.architecture)
             return {key: value for key, value in result.items() if key != "models"}
-        fitted = variant = None
+        spectral = fitted = variant = None
         if args.spectral_model:
             from .spectral import select_model
 
@@ -143,7 +146,7 @@ def dispatch(args):
         if args.command == "ui":
             from .ui import start
 
-            start(predictor, fitted, args.port)
+            start(predictor, spectral, variant, args.port)
             return None
         if args.command == "explain":
             from .spectral import explain
