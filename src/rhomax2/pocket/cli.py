@@ -68,8 +68,8 @@ def main(argv=None):
             source.add_argument("--sequence")
         if name == "spectral":
             step.add_argument("--ready", required=True)
-            step.add_argument("--epochs", type=int, default=250, help="Maximum epochs for the spectral MLP")
-            step.add_argument("--seed", type=int, default=17, help="Training seed for the spectral MLP")
+            step.add_argument("--epochs", type=int, default=250, help="Maximum epochs per neural spectral head")
+            step.add_argument("--seed", type=int, default=17, help="Training seed for the neural spectral heads")
         if name in ("predict", "explain", "ui"):
             step.add_argument("--spectral-model", required=name == "explain")
             step.add_argument("--spectral-variant", help="Override the default model in the spectral artifact")

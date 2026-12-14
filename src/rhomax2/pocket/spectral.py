@@ -36,6 +36,8 @@ CONTEXT_MODELS = {
 }
 ALL_CONTEXT_MODEL = "pocket_plus_sequence_context"
 MLP_MODEL = "pocket_plus_sequence_context_mlp"
+ATTENTION_MODEL = "pocket_plus_sequence_context_attention"
+NEURAL_MODELS = {"mlp": MLP_MODEL, "attention": ATTENTION_MODEL}
 PROXY_GROUPS = {"hydrogen_hydration": HYDROGEN_WATER, "charge_protonation": CHARGE_PROTONATION}
 
 
@@ -263,14 +265,13 @@ def compare(data, predictor, pocket_checkpoint, output, penalty=.2, *, epochs=25
             report[name]["sequence_chemistry_coverage"] = proxy_coverage
         if context_coverage:
             report[name]["sequence_context_coverage"] = context_coverage
-    head = fit_neural_head(train_matrix, train, val_matrix, validation, full_registry, epochs=epochs, seed=seed)
-    models[MLP_MODEL] = dict(head=head, registry=full_registry)
-    report[MLP_MODEL] = compare_predictions(NeuralSpectrum(head).predict(test_matrix))
-    report[MLP_MODEL]["training"] = head["training"]
-    # Feature availability is identical for both models on the full registry.
-    for key, value in report[ALL_CONTEXT_MODEL].items():
-        if key.endswith("_coverage"):
-            report[MLP_MODEL][key] = value
+    coverage = {key: value for key, value in report[ALL_CONTEXT_MODEL].items() if key.endswith("_coverage")}
+    for kind, name in NEURAL_MODELS.items():
+        head = fit_neural_head(train_matrix, train, val_matrix, validation, full_registry,
+                               epochs=epochs, seed=seed, kind=kind)
+        models[name] = dict(head=head, registry=full_registry)
+        energy = NeuralSpectrum(head).predict(test_matrix) if len(test_matrix) else np.empty(0)
+        report[name] = dict(**compare_predictions(energy), **coverage, training=head["training"])
     result = dict(schema=1, pocket_sha256=checksum(pocket_checkpoint), spectra_signature=manifest["signature"],
                   default_model=MLP_MODEL, models=models, comparison=report,
                   unavailable_models={} if has_distance_head else {
@@ -295,7 +296,7 @@ def select_model(spectral, variant=None):
 def spectral_prediction(sequence, pocket, fitted, *, contributions=True):
     registry, head = fitted["registry"], fitted["head"]
     values = features(sequence, registry, pocket)
-    if head.get("kind") == "mlp":
+    if head.get("kind") in NEURAL_MODELS:
         from .neural_spectral import NeuralSpectrum
 
         network = NeuralSpectrum(head)
@@ -323,7 +324,7 @@ def explain(sequence, mutation, predictor, fitted, wt_pocket=None):
     values = [features(s, registry, p) for s, p in ((sequence, wt), (variant, wt), (variant, mut))]
     weights_only = features(sequence, registry, mut)
     attribution = {}
-    if head.get("kind") == "mlp":
+    if head.get("kind") in NEURAL_MODELS:
         from .neural_spectral import NeuralSpectrum
 
         network = NeuralSpectrum(head)

@@ -119,21 +119,24 @@ class PocketTests(unittest.TestCase):
         x = np.stack([features(s, registry, predictor.predict(s)) for s in sequences])
         rows = [dict(protein_id=str(i), group_id=str(i), verified_parent_protein_id=None, energy_eV=e)
                 for i, e in enumerate([2.4, 2.2, 2.5, 2.6, 2.3])]
-        head = fit_neural_head(x[:4], rows[:4], x[4:], rows[4:], registry, epochs=30, seed=4)
-        self.assertEqual(head["training"]["validation_rows"], 1)
-        fitted = dict(registry=registry, head=head)
-        result = explain("DAML", "D1V", predictor, fitted)
-        self.assertEqual(result["attribution_method"], "integrated_gradients")
-        self.assertNotAlmostEqual(result["delta_eV"], 0.)
-        keys = ("chemistry_at_fixed_weights_eV", "weight_change_at_wt_chemistry_eV",
-                "chemistry_weight_interaction_eV")
-        self.assertAlmostEqual(result["delta_eV"], sum(result[key] for key in keys))
-        for key in ("delta_eV", "chemistry_at_fixed_weights_eV", "weight_change_after_chemistry_eV"):
-            self.assertAlmostEqual(sum(row[key] for row in result["feature_changes"]), result[key])
-        self.assertAlmostEqual(sum(result["group_changes_eV"].values()), result["delta_eV"])
-        prediction = spectral_prediction("DAML", predictor.predict("DAML"), fitted)
-        self.assertAlmostEqual(prediction["energy_eV"], result["wt"]["energy_eV"])
-        self.assertAlmostEqual(prediction["intercept_eV"] + sum(prediction["features_eV"]), prediction["energy_eV"])
+        for kind in ("mlp", "attention"):
+            with self.subTest(kind=kind):
+                head = fit_neural_head(x[:4], rows[:4], x[4:], rows[4:], registry, epochs=30, seed=4, kind=kind)
+                self.assertEqual(head["training"]["validation_rows"], 1)
+                fitted = dict(registry=registry, head=head)
+                result = explain("DAML", "D1V", predictor, fitted)
+                self.assertEqual(result["attribution_method"], "integrated_gradients")
+                self.assertNotAlmostEqual(result["delta_eV"], 0.)
+                keys = ("chemistry_at_fixed_weights_eV", "weight_change_at_wt_chemistry_eV",
+                        "chemistry_weight_interaction_eV")
+                self.assertAlmostEqual(result["delta_eV"], sum(result[key] for key in keys))
+                for key in ("delta_eV", "chemistry_at_fixed_weights_eV", "weight_change_after_chemistry_eV"):
+                    self.assertAlmostEqual(sum(row[key] for row in result["feature_changes"]), result[key])
+                self.assertAlmostEqual(sum(result["group_changes_eV"].values()), result["delta_eV"])
+                prediction = spectral_prediction("DAML", predictor.predict("DAML"), fitted)
+                self.assertAlmostEqual(prediction["energy_eV"], result["wt"]["energy_eV"])
+                self.assertAlmostEqual(prediction["intercept_eV"] + sum(prediction["features_eV"]),
+                                       prediction["energy_eV"])
 
     def test_spectral_model_selection_accepts_old_artifacts(self):
         original = {"models": {"global_and_pocket": {}}}
