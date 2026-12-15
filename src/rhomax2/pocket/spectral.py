@@ -170,7 +170,8 @@ def independent(rows, development):
     return [r for r in rows if r["group_id"] not in excluded], sorted(excluded)
 
 
-def compare(data, predictor, pocket_checkpoint, output, penalty=.2, *, epochs=250, seed=17, architecture="both"):
+def compare(data, predictor, pocket_checkpoint, output, penalty=.2, *, epochs=250, seed=17,
+            architecture="attention"):
     from .neural_spectral import NeuralSpectrum, fit_neural_head
 
     if epochs < 1:
@@ -279,7 +280,8 @@ def compare(data, predictor, pocket_checkpoint, output, penalty=.2, *, epochs=25
         energy = NeuralSpectrum(head).predict(test_matrix) if len(test_matrix) else np.empty(0)
         report[name] = dict(**compare_predictions(energy), **coverage, training=head["training"])
     result = dict(schema=1, pocket_sha256=checksum(pocket_checkpoint), spectra_signature=manifest["signature"],
-                  default_model=next(iter(neural_models.values())), models=models, comparison=report,
+                  default_model=MLP_MODEL if architecture == "mlp" else ATTENTION_MODEL,
+                  models=models, comparison=report,
                   unavailable_models={} if has_distance_head else {
                       name: "The linear pocket checkpoint has no distance head."
                       for name in (DISTANCE_MODEL, COMBINED_MODEL, OUTER_SHELL_MODEL)

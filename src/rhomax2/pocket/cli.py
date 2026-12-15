@@ -68,8 +68,8 @@ def main(argv=None):
             source.add_argument("--sequence")
         if name == "spectral":
             step.add_argument("--ready", required=True)
-            step.add_argument("--architecture", choices=("mlp", "attention", "both"), default="both",
-                              help="Which spectral networks to train (default: both)")
+            step.add_argument("--architecture", choices=("mlp", "attention", "both"), default="attention",
+                              help="Which spectral networks to train (default: attention)")
             step.add_argument("--epochs", type=int, default=250, help="Maximum epochs per neural spectral head")
             step.add_argument("--seed", type=int, default=17, help="Training seed for the neural spectral heads")
         if name in ("predict", "explain", "ui"):
